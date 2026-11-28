@@ -97,6 +97,10 @@ REGISTRY = {t.id: t for t in [
          lambda s, p: _script(s, "grid_test.py") + _sheet_common(s, p) + ["--backlash"],
          help="Short lines drawn towards each other from both sides of a tick: a gap or overlap where they meet is the "
               "backlash of that axis. Plot it with Shorter pen-up travel off (Job, Path planning)."),
+    Tool("gel_sheet", "Gel pen sheet", "sheet", [PEN, PEN_LABEL],
+         lambda s, p: _script(s, "gel_test.py") + _sheet_common(s, p),
+         help="For runny inks that pool: end pause, lift early, lift speed, landing wait, corners, speed and dry time, "
+              "each labelled on the sheet, in one run. Then save what worked with Gel pen results."),
     Tool("lost_sheet", "Lost-steps sheet", "sheet", [
         PEN, {"key": "minutes", "label": "Run time at stress speed", "type": "number", "default": 20, "min": 2,
               "max": 120, "step": 1, "unit": "min"},
@@ -139,6 +143,18 @@ REGISTRY = {t.id: t for t in [
         "--record-min-spacing", p.get("min_spacing")), "--record-best-style", p.get("best_style") or None),
         "--record-lightest-marking", p.get("lightest"), "{:d}"), "--record-soft-fill", p.get("soft_fill"), "{:d}"),
         record_for="fill_sheet", help="What held up on the fill and pressure sheets, for this pen only."),
+    Tool("gel_record", "Gel pen results", "record", [
+        PEN,
+        _num("lift_early", "Lift early", "mm", 0, 5, 0.05),
+        _num("lift_rate", "Lift speed", "units", 20, 20000, 10, True),
+        _num("down_ms", "Landing wait", "ms", 20, 2000, 10, True),
+        _num("speed", "Drawing speed", "mm/s", 1, 200, 1),
+    ], lambda s, p: _opt(_opt(_opt(_opt(
+        _script(s, "gel_test.py") + ["--pen", p["pen"], "--pens-file", str(s.pens_path)],
+        "--record-lift-early", p.get("lift_early")), "--record-lift-rate", p.get("lift_rate"), "{:d}"),
+        "--record-down-ms", p.get("down_ms"), "{:d}"), "--record-speed", p.get("speed")),
+        record_for="gel_sheet",
+        help="The settings that worked on the gel pen sheet. They are saved on the pen and every job with it uses them."),
     Tool("pen_test", "Pen height test", "machine", [],
          lambda s, p: _script(s, "pen_test.py") + ["--config", str(s.machine_path)],
          confirm="Only the pen servo moves (the carriage does not). The pen may touch the paper. Keep fingers "

@@ -79,6 +79,15 @@ MAX_TRAVEL_SPEED = 200.0  # mm/s ceiling for pen-up travel; 100 and 200 ran clea
 CHUNK_STEPS = 3000      # longest single SM leg (per vector) in steps
 CHUNK_SECONDS = 3.0     # and in time: no single SM runs longer, so an in-flight move at abort is bounded
 LEAD = 0.05             # s: feed the next SM this long before the current one ends
+# Stroke ends (runny inks pool where the pen stands still on the paper): the lift is queued straight behind the
+# stroke's last move, so it starts the moment the move ends. Per stroke (data-*) or per pen (layers JSON):
+#   lift early   mm before the end the lift is sent; the carriage keeps going while the pen rises (0 = at the end)
+#   lift rate    servo speed of the lift (SC,11), firmware units; the firmware default is LIFT_RATE_DEFAULT
+#   down wait    ms after the pen-down starts before the stroke moves (default --pen-delay)
+#   end wait     ms the pen stands still on the paper before the lift (test sheets only; default 0)
+LIFT_RATE_DEFAULT = 400
+LIMITS_LIFT = {"lift_early": (0.0, 5.0), "lift_rate": (20.0, 20000.0), "down_wait": (20.0, 2000.0),
+               "end_wait": (0.0, 3000.0)}
 EDGE_MARGIN = 5.0       # mm kept clear of the machine travel limit
 OUT = ROOT / "results"
 LOGF = None
@@ -681,6 +690,14 @@ def load_svg(path, ignore_unsupported):
                 cur["speed"] = min(MAX_SPEED, max(1.0, float(el.get("data-speed"))))   # a test cell's own speed
             except ValueError:
                 pass
+        for attr, k in (("data-lift-early", "lift_early"), ("data-lift-rate", "lift_rate"),
+                        ("data-down-wait", "down_wait"), ("data-end-wait", "end_wait")):
+            if el.get(attr) is not None:
+                try:
+                    lo, hi = LIMITS_LIFT[k]
+                    cur[k] = min(hi, max(lo, float(el.get(attr))))
+                except ValueError:
+                    pass
         if el.get("data-seam") is not None:
             try:
                 sx_, sy_ = (float(v) for v in el.get("data-seam").split())
@@ -701,7 +718,7 @@ def load_svg(path, ignore_unsupported):
             cur["asis"] = True                            # a test sheet: plotted exactly as drawn (see AS_IS)
         meta = {"color": cur.get("color") or "#000000", "layer": cur.get("layer"), "pressure": cur.get("pressure"),
                 "obj": cur.get("obj"), "speed": cur.get("speed"), "seam": cur.get("seam"), "page": cur.get("page"),
-                "clip": cur.get("clip"), "asis": cur.get("asis")}
+                "clip": cur.get("clip"), "asis": cur.get("asis"), **{k: cur[k] for k in LIMITS_LIFT if k in cur}}
         fv = style_prop(el, "fill")
         if fv is not None:
             cur["fill"] = None if fv.lower() in ("none", "transparent", "currentcolor") or fv.lower().startswith("url(") \
@@ -820,7 +837,8 @@ def prepare(polys, metas, eps, join_tol, scale, dx, dy):
     merged, mmeta = [], []
     # strokes join only within one ink, pen pressure, object, speed and filled shape
     key = lambda m: (m.get("color"), m.get("layer"), m.get("pressure"), m.get("obj"), m.get("speed"),  # noqa: E731
-                     m.get("shape"), m.get("asis"), m.get("outline_of"))
+                     m.get("shape"), m.get("asis"), m.get("outline_of"),
+                     tuple(m.get(k) for k in LIMITS_LIFT))
     for p, m in zip(sp, metas):
         same_ink = merged and key(m) == key(mmeta[-1]) and not m.get("asis")
         if same_ink and math.dist(merged[-1][-1], p[0]) <= join_tol:
@@ -884,6 +902,7 @@ class Plotter:
         self.pen_state = True
         self.ser = None
         self.caps = set()            # firmware 3.x: ES (instant stop), QS (step position readback)
+        self.lift_rate = None        # SC,11 as last sent; None: untouched (the firmware default)
         self.readback = False        # the end position was read back from the board, not just counted
         self.ctl = getattr(args, "ctl", None)
         self.ms_carry = 0.0
@@ -1088,24 +1107,78 @@ class Plotter:
         """Absolute world-step target at up to `speed` mm/s, from rest to rest (ramped up and down)."""
         self.move_path([(tx, ty)], speed)
 
-    def move_path(self, targets, speed):
+    def move_path(self, targets, speed, lift_early=0.0, on_lift=None):
         """Absolute world-step targets as one path from rest to rest, at up to `speed` mm/s: slower into sharp
-        corners and U-turns, back up to speed after (motion.py). A drawn stroke is one path."""
+        corners and U-turns, back up to speed after (motion.py). A drawn stroke is one path.
+        lift_early, on_lift: on_lift() is called (it queues the lift) when the path is lift_early mm from its end
+        (at most half the path), and the rest is drawn in the air at the planned speed. -> seconds after the lift."""
         pts = [(self.pos[0], self.pos[1])]
         for tx, ty in targets:
             if (tx, ty) != pts[-1]:
                 pts.append((tx, ty))
         if len(pts) < 2:
-            return
+            if on_lift:
+                on_lift()
+            return 0.0
         mm = [(x / self.spmm[0], y / self.spmm[1]) for x, y in pts]
+        split = None
+        if on_lift:
+            split = len(pts) - 1
+            total = sum(math.dist(a, b) for a, b in zip(mm, mm[1:]))
+            cut = total - min(lift_early, total / 2)
+            run = 0.0
+            for j in range(len(pts) - 1):
+                seg = math.dist(mm[j], mm[j + 1])
+                if run + seg >= cut - 1e-9:
+                    f = (cut - run) / seg if seg > 0 else 1.0
+                    q = (pts[j][0] + round((pts[j + 1][0] - pts[j][0]) * f), pts[j][1] + round((pts[j + 1][1] - pts[j][1]) * f))
+                    if q == pts[j]:
+                        split = j
+                    elif q == pts[j + 1]:
+                        split = j + 1
+                    else:
+                        pts.insert(j + 1, q)
+                        mm.insert(j + 1, (q[0] / self.spmm[0], q[1] / self.spmm[1]))
+                        split = j + 1
+                    break
+                run += seg
         v = motion.plan(mm, speed)
         self.ms_carry = 0.0
+        after = 0.0
         for i in range(len(pts) - 1):
+            if i == split:
+                on_lift()
             (x0, y0), (x1, y1) = pts[i], pts[i + 1]
             length = math.dist(mm[i], mm[i + 1])
             for d, secs in motion.pieces(length, v[i], v[i + 1], speed):
                 f = d / length
                 self._leg(x0 + round((x1 - x0) * f), y0 + round((y1 - y0) * f), secs)
+                if split is not None and i >= split:
+                    after += secs
+        if split == len(pts) - 1:
+            on_lift()
+        return after
+
+    def pause(self, ms):
+        """A queued standstill of ms (SM with no steps): the board holds the carriage, nothing else moves."""
+        ms = round(ms)
+        if ms >= 1:
+            self._sm(0, 0, ms)
+
+    def lift(self, delay, rate=None):
+        """Pen up queued behind whatever is queued: it starts the moment the last move ends, with no wait on this
+        side. delay: ms before the next move may start (the servo's time to rise). rate: the lift's servo speed (SC,11;
+        None = the firmware default)."""
+        if self.ctl:
+            self.ctl.check_stop()
+        rate = round(rate) if rate else None
+        if rate != self.lift_rate and not (rate is None and self.lift_rate in (None, LIFT_RATE_DEFAULT)):
+            self.cmd(f"SC,11,{rate or LIFT_RATE_DEFAULT}")      # read when the SP below is queued
+            self.lift_rate = rate or LIFT_RATE_DEFAULT
+        self.cmd(f"SP,1,{round(delay)}")
+        self.pen_state = True
+        self.t_end = max(self.t_end, self.now()) + delay / 1000
+        self.track(force=True)
 
     def _leg(self, tx, ty, secs):
         """One constant-speed piece, split so no single SM is too long in steps or time."""
@@ -1479,7 +1552,10 @@ def main():
                         "pressure": float(pr_l) if pr_l is not None else None, "pen": pen_l,
                         "passes": passes, "rank": rank, "name": nm,
                         "pstep": rng("pressure_step", -0.4, 0.4), "dwell": rng("dwell_ms", 0, 3000),
-                        "overdraw": rng("overdraw", 0, 30), "dash": dash}
+                        "overdraw": rng("overdraw", 0, 30), "dash": dash,
+                        "lift_early": rng("lift_early_mm", *LIMITS_LIFT["lift_early"]),
+                        "lift_rate": rng("lift_rate", *LIMITS_LIFT["lift_rate"]),
+                        "down_wait": rng("down_ms", *LIMITS_LIFT["down_wait"])}
             for i in groups[gi][1]:
                 if lset[gi]["pressure"] is not None and metas[i].get("pressure") is None:
                     metas[i]["pressure"] = lset[gi]["pressure"]   # layer default; per-stroke data-pressure wins
@@ -1642,7 +1718,11 @@ def main():
         per_full = []
         secs_full = estimate([[(x + ox, y + oy) for x, y in strokes[i]] for i in full_order], spmm, a.speed,
                              a.travel_speed, pen_s, speeds=[speed_of[i] for i in full_order], per_stroke=per_full)[3]
-    extra = sum(2 * (lset[stroke_group[i]].get("dwell") or 0) / 1000 for i in order) + a.start_delay + a.end_delay
+    def waits(i):
+        m, ls = metas[i], lset[stroke_group[i]]
+        down = m.get("down_wait") if m.get("down_wait") is not None else ls.get("down_wait")
+        return (2 * (ls.get("dwell") or 0) + (m.get("end_wait") or 0) + ((down or a.pen_delay) - a.pen_delay)) / 1000
+    extra = sum(waits(i) for i in order) + a.start_delay + a.end_delay
     secs += extra
     secs_full += extra
     secs_all = secs + (a.copies - 1) * secs_full       # each copy ends with the trip back to S
@@ -1813,15 +1893,21 @@ Servo          : up {cfg['servo']['pen_up']}  down {cfg['servo']['pen_down']}"""
                 if drawn == 0 and a.start_delay > 0:
                     p.idle()
                     p.sleep(a.start_delay)
-                p.pen(False, a.pen_delay)
-                dwell = (lset[gi].get("dwell") or 0) / 1000
+                m, ls = metas[i], lset[gi]
+                pick = lambda k: m.get(k) if m.get(k) is not None else ls.get(k)  # noqa: E731  stroke, then pen
+                p.pen(False, round(pick("down_wait") or a.pen_delay))
+                dwell = (ls.get("dwell") or 0) / 1000
                 if dwell:
                     p.idle(); p.sleep(dwell)
                 sp = min(MAX_SPEED, speed_of[i] * (ctl.speed_factor if ctl else 1.0))
-                p.move_path(pts_s[1:], sp)
-                if dwell:
-                    p.idle(); p.sleep(dwell)
-                p.pen(True, a.pen_delay)
+                early, rate = pick("lift_early") or 0.0, pick("lift_rate")
+                if early > 0:
+                    air = p.move_path(pts_s[1:], sp, early, lambda: p.lift(0, rate))
+                    p.pause(a.pen_delay - air * 1000)        # the servo's time to rise, less the move it rose during
+                else:
+                    p.move_path(pts_s[1:], sp)
+                    p.pause((m.get("end_wait") or 0) + dwell * 1000)
+                    p.lift(a.pen_delay, rate)
                 est_done += per_stroke[drawn] if drawn < len(per_stroke) else per_full[(drawn - len(order)) % len(per_full)]
                 drawn += 1
                 progress(gi, force=drawn == n)

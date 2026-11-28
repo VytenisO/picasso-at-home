@@ -121,7 +121,10 @@ def validate(raw, bed, pens, layer_keys):
             raise SettingsError(f"layer {i + 1}: rank must be a number")
         extra = {"pressure_step": _num(ent, "pressure_step", -0.4, 0.4, label=f"Layer {i + 1} pressure step"),
                  "dwell_ms": _num(ent, "dwell_ms", 0, 3000, label=f"Layer {i + 1} dwell"),
-                 "overdraw": _num(ent, "overdraw", 0, 30, label=f"Layer {i + 1} overdraw")}
+                 "overdraw": _num(ent, "overdraw", 0, 30, label=f"Layer {i + 1} overdraw"),
+                 "lift_early_mm": _num(ent, "lift_early_mm", 0, 5, label=f"Layer {i + 1} lift early"),
+                 "lift_rate": _num(ent, "lift_rate", 20, 20000, label=f"Layer {i + 1} lift speed"),
+                 "down_ms": _num(ent, "down_ms", 20, 2000, label=f"Layer {i + 1} landing wait")}
         dash = ent.get("dash")
         if dash not in (None, "", []):
             if not (isinstance(dash, list) and len(dash) == 2 and all(isinstance(v, (int, float)) and 0.2 <= v <= 50 for v in dash)):
@@ -143,6 +146,10 @@ def validate(raw, bed, pens, layer_keys):
             ent["pressure"] = min(max(float(prof["pressure"]), LIMITS["pressure"]["min"]), LIMITS["pressure"]["max"])
         if ent.get("dwell_ms") is None and isinstance(prof.get("dwell_ms"), (int, float)) and prof["dwell_ms"] > 0:
             ent["dwell_ms"] = min(float(prof["dwell_ms"]), 3000.0)
+        for k, lo, hi in (("lift_early_mm", 0, 5), ("lift_rate", 20, 20000), ("down_ms", 20, 2000)):
+            v = prof.get(k)
+            if ent.get(k) is None and isinstance(v, (int, float)) and not isinstance(v, bool) and lo < v <= hi:
+                ent[k] = float(v)
     # Ordered like the drawing's layers; settings for layers the file does not have are dropped.
     out["layers"] = [by_key.get(k) or {"key": k, "enabled": True, "pen": None, "speed": None, "pressure": None,
                                        "passes": 1, "name": None, "rank": None} for k in layer_keys]

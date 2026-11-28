@@ -38,6 +38,40 @@ class TestFlags(unittest.TestCase):
         _, metas, _, _ = load_svg(str(svg), False)
         self.assertEqual([m["color"] for m in metas], ["#2463a6", "#2463a6", "#111111", "#000000"])
 
+    def emitted(self, svg_text, *extra):
+        svg = self.tmp / "s.svg"
+        svg.write_text(svg_text)
+        job = self.tmp / "s.ebb"
+        rc, out = run(svg, "--sim", "--mode", "plot", "--x0", "80", "--y0", "40", "--emit", job, *extra)
+        self.assertEqual(rc, 0, out)
+        return [ln for ln in job.read_text().splitlines() if not ln.startswith("#")]
+
+    def test_stroke_end_lift_at_once_and_stroke_settings(self):
+        head = '<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">'
+        cmds = self.emitted(head + '<path d="M2 2 L30 2" stroke="#000"/></svg>')
+        up = [k for k, c in enumerate(cmds) if c.startswith("SP,1")]
+        draw_end = up[1]                                  # the first is setup's pen-up
+        self.assertTrue(cmds[draw_end - 1].startswith("SM,") and not cmds[draw_end - 1].endswith(",0,0"),
+                        cmds[draw_end - 3:draw_end + 1])  # lift straight behind the last move: no wait, no pause
+        self.assertNotIn("SC,11", " ".join(cmds))         # the board's own lift speed unless a stroke asks
+        # end pause, landing wait and lift speed of a stroke's own
+        cmds = self.emitted(head + '<path d="M2 2 L30 2" stroke="#000" data-end-wait="150" data-down-wait="90" '
+                                   'data-lift-rate="1200"/></svg>')
+        k = cmds.index("SP,0,90")
+        end = next(j for j in range(k, len(cmds)) if cmds[j].startswith("SP,1"))
+        self.assertEqual(cmds[end - 2:end + 1], ["SM,150,0,0", "SC,11,1200", "SP,1,250"])
+        # lift early: the lift goes out before the stroke's last moves, the rest is drawn in the air
+        cmds = self.emitted(head + '<path d="M2 2 L30 2" stroke="#000" data-lift-early="1"/></svg>')
+        k = cmds.index("SP,1,0")
+        after = []
+        for c in cmds[k + 1:]:
+            if not c.startswith("SM,") or c.endswith(",0,0"):
+                break
+            after.append(int(c.split(",")[2]))
+        spx = json.loads((ROOT / "config" / "machine.json").read_text())["steps_per_mm"]["x"]
+        self.assertAlmostEqual(sum(after) / spx, 1.0, delta=0.1)   # 1 mm drawn in the air
+        self.assertTrue(cmds[k + 1 + len(after)].startswith("SM,") and cmds[k + 1 + len(after)].endswith(",0,0"))
+
     def test_emit_compiled_job_and_check(self):
         job = self.tmp / "job.ebb"
         rc, out = run(FIX / "two_layers.svg", "--sim", "--mode", "plot", "--x0", "80", "--y0", "40", "--width", "60",

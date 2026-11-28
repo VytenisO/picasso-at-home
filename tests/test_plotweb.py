@@ -407,6 +407,20 @@ class TestApi(SimServer):
         self.assertEqual(pens["bic"]["short_stroke_results"]["min_single_mm"], 1.0)
         self.assertNotIn("short_stroke_results", pens["marker"])
 
+    def test_09b_gel_sheet_and_results(self):
+        code, r = self.call("POST", "/api/tools/run", {"tool": "gel_sheet", "params": {"pen": "bic"}})
+        self.assertEqual(code, 200, r)
+        self.assertEqual((r["file"]["pen"], r["file"]["kind"]), ("bic", "sheet"))
+        code, r = self.call("POST", "/api/tools/run", {"tool": "gel_record", "params": {"pen": "bic", "lift_rate": 5}})
+        self.assertEqual(code, 400)                                      # below the servo range
+        code, r = self.call("POST", "/api/tools/run", {"tool": "gel_record",
+                                                      "params": {"pen": "bic", "lift_early": 0.4, "down_ms": 120}})
+        self.assertEqual(code, 200, r)
+        pens = json.loads((self.tmp / "pens.json").read_text())
+        self.assertEqual((pens["bic"]["lift_early_mm"], pens["bic"]["down_ms"]), (0.4, 120))
+        self.assertNotIn("lift_rate", pens["bic"])
+        self.assertNotIn("lift_early_mm", pens["marker"])
+
     def test_10_pen_test_needs_confirmation(self):
         code, r = self.call("POST", "/api/tools/run", {"tool": "pen_test"})
         self.assertEqual(code, 400)
@@ -821,6 +835,17 @@ class TestDocument(SimServer):
         ls = {l["key"]: l for l in pv["settings"]["layers"]}
         self.assertEqual((ls[keys[0]]["dwell_ms"], ls[keys[1]]["dwell_ms"]), (400, 100))  # pen's dwell; its own wins
         self.assertGreater(pv["summary"]["est_seconds"], t0)                               # the plot waits
+        # stroke-end settings for runny inks follow the pen the same way; the layer's own win
+        code, r = self.call("POST", "/api/pens/save", {"name": "slowpen", "pen": {"lift_early_mm": 0.5, "lift_rate": 900,
+                                                                                 "down_ms": 120}})
+        self.assertEqual(code, 200, r)
+        pv = self.doc_preview(objs, {"layers": [{"key": keys[0], "pen": "slowpen"},
+                                                {"key": keys[1], "pen": "slowpen", "lift_early_mm": 0.2}]})
+        ls = {l["key"]: l for l in pv["settings"]["layers"]}
+        self.assertEqual((ls[keys[0]]["lift_early_mm"], ls[keys[0]]["lift_rate"], ls[keys[0]]["down_ms"]), (0.5, 900, 120))
+        self.assertEqual(ls[keys[1]]["lift_early_mm"], 0.2)
+        code, r = self.call("POST", "/api/pens/save", {"name": "slowpen", "pen": {"lift_rate": 5}})
+        self.assertEqual(code, 400)
         self.call("POST", "/api/pens/delete", {"name": "slowpen"})
 
     def test_04m_break_apart_and_reverse(self):

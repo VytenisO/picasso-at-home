@@ -1251,6 +1251,10 @@ class App:
                    "speed": sp if ok_sp else None, "pressure": pr if ok_pr else None}
             if isinstance(dw, (int, float)) and 0 < dw <= 3000:
                 ent["dwell_ms"] = dw
+            for k, lo, hi in (("lift_early_mm", 0, 5), ("lift_rate", 20, 20000), ("down_ms", 20, 2000)):
+                v = prof.get(k)
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and lo < v <= hi:
+                    ent[k] = v
             out.append(ent)
         return out
 

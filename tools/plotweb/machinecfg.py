@@ -14,7 +14,10 @@ from .config import LIMITS
 
 PEN_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,29}$")
 PEN_FIELDS = ("description", "colour", "colour_hex", "width_mm", "speed", "pressure", "expected_use", "notes",
-              "hatch_mm", "dwell_ms")
+              "hatch_mm", "dwell_ms", "lift_early_mm", "lift_rate", "down_ms")
+# Stroke-end settings for runny inks (plot_svg LIFT_*): lift this many mm before the stroke ends, lift servo speed,
+# wait after the pen lands. Ranges match plot_svg.LIMITS_LIFT.
+LIFT_FIELDS = (("lift_early_mm", 0, 5), ("lift_rate", 20, 20000), ("down_ms", 20, 2000))
 
 
 class ConfigError(ValueError):
@@ -179,6 +182,9 @@ def save_pen(settings, name, fields, rename_from=None):
             v = _num(v, 0.2, 10, "Best hatch spacing")
         elif k == "dwell_ms":
             v = _num(v, 0, 3000, "Dwell")
+        elif k in ("lift_early_mm", "lift_rate", "down_ms"):
+            lo, hi = next((lo, hi) for f, lo, hi in LIFT_FIELDS if f == k)
+            v = _num(v, lo, hi, {"lift_early_mm": "Lift early", "lift_rate": "Lift speed", "down_ms": "Landing wait"}[k])
         else:
             v = str(v)[:400]
         out[k] = v
@@ -270,7 +276,8 @@ def import_pens(settings, pens, replace=False):
         if not isinstance(k, str) or not PEN_NAME.match(k) or not isinstance(v, dict):
             raise ConfigError(f"{str(k)[:30]!r} is not a valid pen profile.")
         for f, lo, hi in (("width_mm", 0.05, 10), ("speed", LIMITS["speed"]["min"], LIMITS["speed"]["max"]),
-                          ("pressure", 0, LIMITS["pressure"]["max"]), ("hatch_mm", 0.2, 10), ("dwell_ms", 0, 3000)):
+                          ("pressure", 0, LIMITS["pressure"]["max"]), ("hatch_mm", 0.2, 10), ("dwell_ms", 0, 3000),
+                          *LIFT_FIELDS):
             if v.get(f) is not None:
                 _num(v[f], lo, hi, f"{k}: {f}")
     new = dict(pens) if replace else {**settings.pens(), **pens}
