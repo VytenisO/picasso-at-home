@@ -27,6 +27,10 @@ class Tool:
 
 PEN = {"key": "pen", "label": "Pen type", "type": "pen", "required": True,
        "help": "Results are valid for this pen type only."}
+# Every sheet says on the paper what each row and column tests; this adds the pen and the date to its header.
+PEN_LABEL = {"key": "pen_label", "label": "Write the pen on the sheet", "type": "bool", "default": True,
+             "help": "The pen's name and colour and today's date in the sheet's header line, so the paper says what it "
+                     "was plotted with."}
 
 
 def _script(s, name):
@@ -34,7 +38,8 @@ def _script(s, name):
 
 
 def _sheet_common(s, p):
-    return ["--pen", p["pen"], "--pens-file", str(s.pens_path), "--out-dir", str(s.cache / "sheets")]
+    return (["--pen", p["pen"], "--pens-file", str(s.pens_path), "--out-dir", str(s.cache / "sheets")]
+            + ([] if p.get("pen_label", True) else ["--no-pen-label"]))
 
 
 def _opt(argv, flag, v, fmt="{:g}"):
@@ -53,15 +58,17 @@ REGISTRY = {t.id: t for t in [
         PEN,
         {"key": "sheet", "label": "Part", "type": "select", "default": "both",
          "options": [["both", "Lines and circles"], ["lines", "Lines only"], ["circles", "Circles only"]]},
+        PEN_LABEL,
     ], lambda s, p: _script(s, "stroke_test.py") + _sheet_common(s, p) + ["--sheet", p["sheet"]],
         help="Shortest clean line and smallest closed circle for one pen. Plot it at the speed you will use."),
-    Tool("fill_sheet", "Infill sheet", "sheet", [PEN],
+    Tool("fill_sheet", "Infill sheet", "sheet", [PEN, PEN_LABEL],
          lambda s, p: _script(s, "fill_test.py") + _sheet_common(s, p),
          help="Fill styles by line spacing: where lines merge, where gaps stay."),
     Tool("pressure_sheet", "Pressure sheet", "sheet", [
         PEN,
         {"key": "levels", "label": "Levels", "type": "text", "default": "0,0.15,0.3,0.45,0.6",
          "help": "Fractions from pen-down toward pen-up, 0 to 0.8. Larger = lighter. Never deeper than pen-down."},
+        PEN_LABEL,
     ], lambda s, p: _script(s, "fill_test.py") + _sheet_common(s, p) + ["--pressure", "--config",
                                                                        str(s.machine_path)]
         + (["--levels", p["levels"]] if p.get("levels") else []),
@@ -72,19 +79,21 @@ REGISTRY = {t.id: t for t in [
          "help": "Columns, comma separated, up to 8, at most 40."},
         {"key": "pressures", "label": "Pressures", "type": "text", "default": "0,0.15,0.3,0.45",
          "help": "Rows: fractions from pen-down toward pen-up, 0 to 0.8. Larger = lighter."},
-    ], lambda s, p: _script(s, "grid_test.py") + _sheet_common(s, p)
+        PEN_LABEL,
+    ], lambda s, p: _script(s, "grid_test.py") + _sheet_common(s, p) + ["--config", str(s.machine_path)]
         + ["--speeds", p.get("speeds") or "10,20,30,40", "--pressures", p.get("pressures") or "0,0.15,0.3,0.45"],
         help="One cell per speed and pressure (a patch, a line, a circle), each at its own settings, in one run."),
-    Tool("tone_sheet", "Tone ramp", "sheet", [PEN],
+    Tool("tone_sheet", "Tone ramp", "sheet", [PEN, PEN_LABEL],
          lambda s, p: _script(s, "grid_test.py") + _sheet_common(s, p) + ["--tone"],
          help="Patches hatched from 0.3 to 3 mm apart, labelled: which spacing reads as which grey with this pen."),
     Tool("square_sheet", "Squareness sheet", "sheet", [
         PEN, {"key": "size", "label": "Square size", "type": "number", "default": 150, "min": 20, "max": 200, "step": 1,
               "unit": "mm"},
+        PEN_LABEL,
     ], lambda s, p: _script(s, "grid_test.py") + _sheet_common(s, p) + ["--square", f"{p.get('size') or 150:g}"],
         help="A square with its diagonals: equal diagonals mean the axes are square; the sides check each axis's "
              "scale against the calibration."),
-    Tool("backlash_sheet", "Backlash sheet", "sheet", [PEN],
+    Tool("backlash_sheet", "Backlash sheet", "sheet", [PEN, PEN_LABEL],
          lambda s, p: _script(s, "grid_test.py") + _sheet_common(s, p) + ["--backlash"],
          help="Short lines drawn towards each other from both sides of a tick: a gap or overlap where they meet is the "
               "backlash of that axis. Plot it with Shorter pen-up travel off (Job, Path planning)."),

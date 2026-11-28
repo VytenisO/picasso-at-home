@@ -1,6 +1,6 @@
 // Pen tests dialog: test sheets (per pen), result recording (per pen) and the pen height test. Built from /api/tools.
 import { post } from './api.js';
-import { state, on, jobActive, prefs } from './store.js';
+import { state, on, jobActive, prefs, set } from './store.js';
 import { $, el, toast, ask, askText, schemaForm, formValues } from './ui.js';
 import { openFile, refreshFiles } from './workspace.js';
 
@@ -10,6 +10,7 @@ export function initTools() {
 }
 
 // One test at a time: pick it from the list, its settings and button show below.
+let addedPen = null;            // a pen just added from here: the next render picks it in every test
 const KIND = { sheet: 'Test sheets', record: 'Record results', machine: 'On the machine' };
 function render() {
   const list = $('toolList');
@@ -24,8 +25,9 @@ function render() {
   pick.value = cur || '';
   const panes = state.tools.map((t) => {
     const form = el('form', { id: `tool-${t.id}` });
-    schemaForm(form, t.params, pens);
+    schemaForm(form, t.params, pens, addedPen && pens[addedPen] ? { pen: addedPen } : {});
     form.onsubmit = (e) => e.preventDefault();
+    newPenRow(form);
     const label = t.kind === 'sheet' ? 'Add to the bed' : t.kind === 'record' ? (t.params.some((p) => p.type === 'pen') ? 'Save for this pen' : 'Calculate') : 'Start';
     const btn = el('button', { class: 'primary run', type: 'button', text: label, onclick: () => run(t, form, btn) });
     btn.disabled = jobActive();
@@ -34,6 +36,45 @@ function render() {
   });
   pick.onchange = () => { prefs('tool', pick.value); for (const p of panes) p.hidden = p.dataset.tool !== pick.value; };
   list.replaceChildren(el('label', { class: 'field' }, el('span', { text: 'Test' }), pick), ...panes);
+}
+
+// A pen type can be added right here, before its first test: name, colour, ink and width; the rest is set later
+// under Machine, Pens. The new pen is then picked in the test.
+function newPenRow(form) {
+  const sel = form.querySelector('select[name="pen"]');
+  if (!sel) return;
+  const field = sel.closest('label') || sel;
+  const name = el('input', { maxlength: 30, pattern: '[a-z0-9][a-z0-9_\\-]*', placeholder: 'e.g. fineliner-05',
+    'aria-label': 'New pen name', title: 'Lowercase letters, digits, - or _' });
+  const colour = el('input', { maxlength: 40, placeholder: 'black', 'aria-label': 'Colour name' });
+  const hex = el('input', { type: 'color', value: '#1a1a1a', 'aria-label': 'Ink colour', title: 'Ink colour on the screen' });
+  const width = el('input', { type: 'number', min: 0.05, max: 10, step: 0.05, placeholder: '0.4', 'aria-label': 'Line width' });
+  const box = el('div', { class: 'new-pen', hidden: true },
+    el('label', { class: 'field' }, el('span', { text: 'Name' }), name),
+    el('div', { class: 'field-row' },
+      el('label', { class: 'field' }, el('span', { text: 'Colour' }), el('span', { class: 'row' }, colour, hex)),
+      el('label', { class: 'field', title: 'Line width on the paper' }, el('span', { text: 'Width' }),
+        el('span', { class: 'with-unit' }, width, el('span', { class: 'unit', text: 'mm' })))),
+    el('div', { class: 'row' },
+      el('button', { type: 'button', class: 'primary', text: 'Add pen', onclick: () => addPen() }),
+      el('button', { type: 'button', text: 'Cancel', onclick: () => { box.hidden = true; } })));
+  const toggle = el('button', { type: 'button', class: 'link', text: 'New pen',
+    title: 'Add a pen type here, then test it. Speed, pressure and dwell are set later under Machine, Pens.',
+    onclick: () => { box.hidden = !box.hidden; if (!box.hidden) name.focus(); } });
+  async function addPen() {
+    const n = name.value.trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,29}$/.test(n)) { toast('A pen name is lowercase letters, digits, - or _.', true); name.focus(); return; }
+    if ((state.me.pens || {})[n]) { toast(`A pen called ${n} exists already: pick it in the list.`, true); return; }
+    const pen = { colour: colour.value.trim() || null, colour_hex: hex.value, width_mm: width.value === '' ? null : Number(width.value) };
+    try {
+      const r = await post('/api/pens/save', { name: n, pen });
+      addedPen = n;
+      set({ me: r.me });                 // re-renders the dialog with the new pen picked
+      toast(`Pen ${n} added.`);
+    } catch (e) { toast(e.message, true); }
+  }
+  name.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addPen(); } };
+  field.after(el('div', { class: 'row new-pen-toggle' }, toggle), box);
 }
 
 // Opens the dialog on one test (the setup guide's pen height step).

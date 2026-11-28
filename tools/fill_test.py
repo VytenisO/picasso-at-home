@@ -29,6 +29,9 @@ covers every level. A value closer to pen-up means a lighter touch. The levels o
 configured pen-down (never deeper: a too-deep value can gouge the paper or hurt the servo). The lightest block that
 still marks cleanly is the lightest usable value for that pen.
 
+Both sheets are labelled: spacing above every column, style left of every row, each pressure block's level and
+pen-down value above it, and a header with the pen and the date (--no-pen-label leaves the pen and date out).
+
 Plot with the pen you are testing, at the speed you will use for real work.
 """
 import argparse
@@ -39,6 +42,9 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import sheet_text  # noqa: E402
+
 SPACINGS = [0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5]    # mm
 STYLES = ["hatch lifted", "zigzag", "cross-hatch", "zigzag 45 deg", "concentric rings", "zigzag + outline"]
 PATCH, PITCH, X0, Y0 = 12.0, 16.0, 4.0, 4.0       # mm
@@ -47,6 +53,9 @@ P_STYLES = ["hatch lifted", "zigzag", "cross-hatch"]
 # fraction of the way from pen-down toward pen-up; 0 = the configured pen-down (the heaviest touch we test)
 DEFAULT_LEVELS = [0.0, 0.15, 0.3, 0.45, 0.6]
 MAX_LEVEL = 0.8                                   # beyond this the pen is effectively up
+HEAD_H, COLHEAD_H, BLOCKHEAD_H, LABEL_W = 6.0, 4.0, 3.5, 27.0   # mm: header, spacing line, block title, style column
+STYLE_NAMES = {"hatch lifted": "hatch", "zigzag": "zigzag", "cross-hatch": "cross-hatch", "zigzag 45 deg": "zigzag 45",
+               "concentric rings": "rings", "zigzag + outline": "zig + outline"}
 
 
 def clip(p, d, size):
@@ -116,34 +125,63 @@ def patch_paths(style, size, spacing):
     raise ValueError(style)
 
 
-def build(pen, styles, spacings, what, colour=(None, None)):
+def _svg(w, h, what, pen, colour, inner):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.1f}mm" height="{h:.1f}mm" viewBox="0 0 {w:.1f} {h:.1f}">\n'
+            f'<!-- {what}; results valid ONLY for pen type "{pen}" (colour: {colour[0] or "not set"}) -->\n'
+            f'<g fill="none" stroke="{colour[1] or "#000"}" stroke-width="0.3" stroke-linecap="round">\n{inner}\n</g>\n</svg>\n')
+
+
+def _grid_labels(x0, y0, styles, spacings):
+    """Spacing above each column, the style left of each row."""
+    out = sheet_text.text("spacing mm", 2.0, y0 - 2.0)
+    for c, sp in enumerate(spacings):
+        out += sheet_text.text(f"{sp:g}", x0 + c * PITCH + PATCH / 2, y0 - 2.0, align="center")
+    for r, style in enumerate(styles):
+        out += sheet_text.text(STYLE_NAMES[style], 2.0, y0 + r * PITCH + PATCH / 2 + 0.75)
+    return out
+
+
+def build(pen, styles, spacings, what, colour=(None, None), pen_label=True):
+    x0, y0 = LABEL_W, HEAD_H + COLHEAD_H
     paths, layout = [[(0.0, 3.0), (0.0, 0.0), (3.0, 0.0)]], []   # corner mark
+    paths += sheet_text.header("Fill test", pen if pen_label else None, colour[0])
+    paths += _grid_labels(x0, y0, styles, spacings)
     for r, style in enumerate(styles):
         for c, sp in enumerate(spacings):
-            ox, oy = X0 + c * PITCH, Y0 + r * PITCH
+            ox, oy = x0 + c * PITCH, y0 + r * PITCH
             for p in patch_paths(style, PATCH, sp):
                 paths.append([(ox + x, oy + y) for x, y in p])
         layout.append({"row": r + 1, "style": style})
-    w = X0 + (len(spacings) - 1) * PITCH + PATCH + 3.0
-    h = Y0 + (len(styles) - 1) * PITCH + PATCH + 3.0
-    d = "\n".join('<path d="' + " L".join(f"{'M' if k == 0 else ''}{x:.3f},{y:.3f}" for k, (x, y) in enumerate(p)) + '"/>'
-                  for p in paths)
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.1f}mm" height="{h:.1f}mm" viewBox="0 0 {w:.1f} {h:.1f}">\n'
-           f'<!-- {what}; results valid ONLY for pen type "{pen}" (colour: {colour[0] or "not set"}) -->\n'
-           f'<g fill="none" stroke="{colour[1] or "#000"}" stroke-width="0.3" stroke-linecap="round">\n{d}\n</g>\n</svg>\n')
-    return svg, {"pen": pen, "colour": colour[0], "sheet": what, "spacings_mm": spacings, "patch_mm": PATCH,
-                 "size_mm": [w, h], "rows": layout, "strokes": len(paths)}
+    w = max(x0 + (len(spacings) - 1) * PITCH + PATCH + 3.0, max(px for p in paths for px, _ in p) + 3.0)
+    h = y0 + (len(styles) - 1) * PITCH + PATCH + 3.0
+    d = sheet_text.svg_paths(paths).replace("/><path", "/>\n<path")
+    return _svg(w, h, what, pen, colour, d), {"pen": pen, "colour": colour[0], "sheet": what, "spacings_mm": spacings,
+                                              "patch_mm": PATCH, "size_mm": [w, h], "rows": layout, "strokes": len(paths)}
 
 
-def build_pressure(pen, levels, colour=(None, None)):
+def build_pressure(pen, levels, colour=(None, None), servo=None, pen_label=True):
     """One sheet, one run: a block of patches per pressure level, each in a <g data-pressure="...">.
-    Blocks are laid out two across, row by row, in level order."""
+    Blocks are laid out two across, row by row, in level order. Above each block: its pressure and, with servo
+    (pen_up, pen_down), the pen-down value it plots at; spacings above the columns, styles left of the rows. The
+    labels plot at the run's own pressure, outside the blocks."""
     bw = (len(P_SPACINGS) - 1) * PITCH + PATCH
     bh = (len(P_STYLES) - 1) * PITCH + PATCH
     gap = 10.0
+    bandh = BLOCKHEAD_H + COLHEAD_H                 # block title and spacing line above each block
+    labels = [[(0.0, 3.0), (0.0, 0.0), (3.0, 0.0)]]  # corner mark
+    labels += sheet_text.header("Pressure test", pen if pen_label else None, colour[0])
     groups, layout = [], []
     for k, lv in enumerate(levels):
-        bx, by = X0 + (k % 2) * (bw + gap), Y0 + (k // 2) * (bh + gap)
+        bx = LABEL_W + (k % 2) * (bw + gap)
+        by = HEAD_H + bandh + (k // 2) * (bh + gap + bandh)
+        title = f"pressure {lv:g}" + (f" = pen-down {round(servo[1] + lv * (servo[0] - servo[1]))}" if servo else "")
+        labels += sheet_text.text(title, bx, by - COLHEAD_H - 1.5, sheet_text.HEAD)
+        for c, sp in enumerate(P_SPACINGS):
+            labels += sheet_text.text(f"{sp:g}", bx + c * PITCH + PATCH / 2, by - 1.5, align="center")
+        if k % 2 == 0:
+            labels += sheet_text.text("spacing mm", 2.0, by - 1.5)
+            for r, style in enumerate(P_STYLES):
+                labels += sheet_text.text(STYLE_NAMES[style], 2.0, by + r * PITCH + PATCH / 2 + 0.75)
         paths = []
         for r, style in enumerate(P_STYLES):
             for c, sp in enumerate(P_SPACINGS):
@@ -151,21 +189,16 @@ def build_pressure(pen, levels, colour=(None, None)):
                     paths.append([(bx + c * PITCH + x, by + r * PITCH + y) for x, y in p])
         groups.append((lv, paths))
         layout.append({"block": k + 1, "pressure": lv, "origin_mm": [bx, by]})
-    w = X0 + min(2, len(levels)) * (bw + gap) - gap + 3.0
-    h = Y0 + math.ceil(len(levels) / 2) * (bh + gap) - gap + 3.0
-    body = []
+    w = LABEL_W + min(2, len(levels)) * (bw + gap) - gap + 3.0
+    w = max(w, max(px for p in labels for px, _ in p) + 3.0)
+    h = HEAD_H + math.ceil(len(levels) / 2) * (bh + gap + bandh) - gap + 3.0
+    body = [sheet_text.svg_paths(labels).replace("/><path", "/>\n<path")]
     for lv, paths in groups:
-        d = "\n".join('<path d="' + " L".join(f"{'M' if k == 0 else ''}{x:.3f},{y:.3f}" for k, (x, y) in enumerate(p)) + '"/>'
-                      for p in paths)
-        body.append(f'<g data-pressure="{lv:g}">\n{d}\n</g>')
-    corner = '<path d="M0.000,3.000 L0.000,0.000 L3.000,0.000"/>'
-    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.1f}mm" height="{h:.1f}mm" viewBox="0 0 {w:.1f} {h:.1f}">\n'
-           f'<!-- infill pressure test; results valid ONLY for pen type "{pen}" (colour: {colour[0] or "not set"}) -->\n'
-           f'<g fill="none" stroke="{colour[1] or "#000"}" stroke-width="0.3" stroke-linecap="round">\n{corner}\n'
-           + "\n".join(body) + '\n</g>\n</svg>\n')
-    return svg, {"pen": pen, "colour": colour[0], "sheet": "infill pressure test", "spacings_mm": P_SPACINGS,
-                 "styles": P_STYLES, "patch_mm": PATCH, "size_mm": [w, h], "blocks": layout,
-                 "strokes": sum(len(p) for _, p in groups) + 1}
+        body.append(f'<g data-pressure="{lv:g}">\n' + sheet_text.svg_paths(paths).replace("/><path", "/>\n<path") + '\n</g>')
+    return _svg(w, h, "infill pressure test", pen, colour, "\n".join(body)), {
+        "pen": pen, "colour": colour[0], "sheet": "infill pressure test", "spacings_mm": P_SPACINGS,
+        "styles": P_STYLES, "patch_mm": PATCH, "size_mm": [w, h], "blocks": layout,
+        "strokes": sum(len(p) for _, p in groups) + len(labels)}
 
 
 def plot_cmd(svg_path, config):
@@ -188,6 +221,7 @@ def main():
     ap.add_argument("--pens-file", default=str(ROOT / "config" / "pens.json"))
     ap.add_argument("--config", default=str(ROOT / "config" / "machine.json"), help="for the servo pen-up/down values")
     ap.add_argument("--out-dir", default=str(ROOT / "input"))
+    ap.add_argument("--no-pen-label", action="store_true", help="leave the pen name and date off the sheet's header")
     ap.add_argument("--record-min-spacing", type=float, metavar="MM",
                     help="tightest line spacing (mm) that still looked clean and not merged, this pen")
     ap.add_argument("--record-best-style", choices=STYLES, help="fill style that looked best for this pen")
@@ -221,10 +255,15 @@ def main():
         levels = [float(x) for x in a.levels.split(",")] if a.levels else DEFAULT_LEVELS
         if any(l < 0 or l > MAX_LEVEL for l in levels):
             sys.exit(f"levels must be between 0 and {MAX_LEVEL} (0 = the configured pen-down; the test never goes deeper)")
-        svg, layout = build_pressure(a.pen, levels, colour)
+        try:
+            sv = json.loads(pathlib.Path(a.config).read_text())["servo"]
+            servo = (sv["pen_up"], sv["pen_down"])
+        except (OSError, ValueError, KeyError):
+            servo = None
+        svg, layout = build_pressure(a.pen, levels, colour, servo, not a.no_pen_label)
         name = f"pressure-test-{a.pen}"
     else:
-        svg, layout = build(a.pen, STYLES, SPACINGS, "infill test", colour)
+        svg, layout = build(a.pen, STYLES, SPACINGS, "infill test", colour, not a.no_pen_label)
         name = f"fill-test-{a.pen}"
     svg_path = out / f"{name}.svg"
     svg_path.write_text(svg)

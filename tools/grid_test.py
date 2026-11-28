@@ -13,6 +13,9 @@ answers which speed and which touch give clean lines with this pen: pick the cel
 TONE RAMP. A row of patches hatched at growing spacing, 0.3 mm to 3 mm, labelled. Plotted with a pen it shows
 which spacing reads as which grey, for the image methods' density settings.
 
+Every sheet says what it tests on the paper (speeds, pressures with their pen-down values when --config is given,
+spacings) and carries a header with the pen and the date (--no-pen-label leaves those out).
+
 Plot with the pen you are testing. The sheet is tagged with the pen; results apply to that pen type only.
 """
 import argparse
@@ -24,10 +27,12 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import hershey  # noqa: E402
+import sheet_text  # noqa: E402
 
 MAX_SPEED = 200.0
 MAX_LEVEL = 0.8
 CELL, GAP, MARGIN, LABEL = 14.0, 4.0, 3.0, 2.5      # mm
+HEAD_H = 6.0                                         # mm: the header line above every sheet
 RAMP = [0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.3, 1.6, 2.0, 2.5, 3.0]
 
 
@@ -67,26 +72,31 @@ def circle(cx, cy, r, n=24):
     return [(cx + r * math.cos(2 * math.pi * k / n), cy + r * math.sin(2 * math.pi * k / n)) for k in range(n + 1)]
 
 
-def grid_svg(speeds, pressures):
-    x0 = MARGIN + 12.0                       # room for the row labels
-    y0 = MARGIN + 8.0                        # and the column labels
-    w = x0 + len(speeds) * (CELL + GAP) + MARGIN
+def grid_svg(speeds, pressures, servo=None):
+    """servo: (pen_up, pen_down) to print each row's pen-down value under its pressure."""
+    x0 = MARGIN + 16.0                       # room for the row labels
+    y0 = MARGIN + 13.0                       # and the column labels
+    w = max(x0 + len(speeds) * (CELL + GAP) + MARGIN, 105.0)
     h = y0 + len(pressures) * (CELL + GAP) + MARGIN
     body = [f'<g fill="none" stroke="#000000" stroke-width="0.3">',
-            label("mm/s", MARGIN, MARGIN + 3.0, 2.0)]
+            label("speed mm/s", x0, MARGIN + 5.5, 1.5),
+            label("pressure", MARGIN, MARGIN + 11.0, 1.5)]
     for c, sp in enumerate(speeds):
-        body.append(label(f"{sp:g}", x0 + c * (CELL + GAP) + 3.0, MARGIN + 6.0))
+        body.append(label(f"{sp:g}", x0 + c * (CELL + GAP) + 3.0, MARGIN + 11.0))
     for r, pr in enumerate(pressures):
         y = y0 + r * (CELL + GAP)
         body.append(label(f"{pr:g}", MARGIN, y + CELL / 2 + LABEL / 2))
+        if servo:
+            body.append(label(f"={round(servo[1] + pr * (servo[0] - servo[1]))}", MARGIN, y + CELL / 2 + LABEL / 2 + 4.0, 1.5))
         for c, sp in enumerate(speeds):
             x = x0 + c * (CELL + GAP)
             body.append(f'<g data-speed="{sp:g}" data-pressure="{pr:g}">'
                         f'<path d="{path(zigzag(x, y, CELL * 0.55, CELL * 0.55, 0.8))}"/>'
                         f'<path d="{path([(x, y + CELL * 0.8), (x + CELL, y + CELL * 0.8)])}"/>'
                         f'<path d="{path(circle(x + CELL * 0.8, y + CELL * 0.3, 2.0))}"/></g>')
+    body.append(label("each cell: zigzag 0.8 mm apart, 14 mm line, 4 mm circle", MARGIN, h + 1.0, 1.5))
     body.append("</g>")
-    return w, h, "".join(body)
+    return w, h + 4.0, "".join(body)
 
 
 def tone_svg(angle_note=True):
@@ -99,6 +109,8 @@ def tone_svg(angle_note=True):
         x = x0 + i * (patch + gap)
         body.append(label(f"{sp:g}", x + 2.0, MARGIN + 3.5))
         body.append(f'<path d="{path(zigzag(x, y0, patch, patch, sp))}"/>')
+    body.append(label("hatch spacing mm: which reads as which grey", x0, y0 + patch + 5.0, 1.5))
+    h += 5.0
     body.append("</g>")
     return w, h, "".join(body)
 
@@ -135,8 +147,11 @@ def backlash_svg():
         body += [f'<path d="{path([(x - 2, cy), (x + 2, cy)])}"/>',
                  f'<path d="{path([(x, cy - arm), (x, cy)])}"/>', f'<path d="{path([(x, cy + arm), (x, cy)])}"/>']
     body.append(label("X", m, m + 4, 2.5) + label("Y", x0, m + 4, 2.5))
+    bottom = max(cy + arm, m + 8 + (n - 1) * step + 2)  # the last X line sits below the Y lines' ends
+    note = "Drawn toward each tick from both sides: a gap or overlap is the backlash"
+    body.append(label(note, m, bottom + 5, 1.5))
     body.append("</g>")
-    return x0 + n * step + m, cy + arm + m, "".join(body)
+    return max(x0 + n * step + m, sheet_text.width(note) + 2 * m), bottom + 5 + m, "".join(body)
 
 
 def main():
@@ -149,6 +164,8 @@ def main():
     ap.add_argument("--backlash", action="store_true", help="the backlash sheet: lines drawn towards each other")
     ap.add_argument("--speeds", default="10,20,30,40", help="mm/s, comma separated, up to 8 (max 200)")
     ap.add_argument("--pressures", default="0,0.15,0.3,0.45", help="0..0.8, comma separated, up to 8")
+    ap.add_argument("--config", help="machine config: the grid prints each pressure's pen-down servo value")
+    ap.add_argument("--no-pen-label", action="store_true", help="leave the pen name and date off the sheet's header")
     a = ap.parse_args()
     pens = json.loads(pathlib.Path(a.pens_file).read_text())
     if a.pen not in pens:
@@ -167,12 +184,30 @@ def main():
     else:
         speeds = nums(a.speeds, 1, MAX_SPEED, "Speeds")
         pressures = nums(a.pressures, 0, MAX_LEVEL, "Pressures")
-        w, h, body = grid_svg(speeds, pressures)
+        servo = None
+        if a.config:
+            try:
+                sv = json.loads(pathlib.Path(a.config).read_text())["servo"]
+                servo = (sv["pen_up"], sv["pen_down"])
+            except (OSError, ValueError, KeyError):
+                pass
+        w, h, body = grid_svg(speeds, pressures, servo)
         kind = f"grid {len(speeds)} speeds x {len(pressures)} pressures"
     out = pathlib.Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     svg_path = out / f"{'square' if a.square else 'backlash' if a.backlash else 'tone' if a.tone else 'grid'}_{a.pen}_{stamp}.svg"
+    # header line on top: the sheet, and unless --no-pen-label the pen and the date; the sheet moves down under it
+    title = {"squareness": "Squareness test", "backlash": "Backlash test", "tone": "Tone ramp"}.get(
+        kind.split(" ")[0], "Speed x pressure grid")
+    pen = pens[a.pen]
+    head = sheet_text.svg_paths(sheet_text.header(title, None if a.no_pen_label else a.pen, pen.get("colour"),
+                                                  x=MARGIN, y=4.0))
+    w = max(w, sheet_text.width(title + (f" - pen {a.pen} ({pen.get('colour')}) - 0000-00-00" if not a.no_pen_label
+                                         else ""), sheet_text.HEAD) + 2 * MARGIN)
+    h += HEAD_H
+    body = (f'<g fill="none" stroke="#000000" stroke-width="0.3">{head}</g>'
+            f'<g transform="translate(0,{HEAD_H:g})">{body}</g>')
     svg_path.write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.2f}mm" height="{h:.2f}mm" '
                         f'viewBox="0 0 {w:.2f} {h:.2f}">{body}</svg>\n', encoding="utf-8")
     print(f"Wrote {svg_path}  ({w:.0f} x {h:.0f} mm, {kind}, pen {a.pen})")

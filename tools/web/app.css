@@ -622,6 +622,11 @@ label.field > span.with-unit { display: flex; font-size: inherit; color: inherit
 label.field > span.row { display: flex; font-size: inherit; color: inherit; margin: 0; }
 dialog .dlg form { padding: 0; }
 .tool-pane > .row select { width: auto; flex: 1; }
+.tool-pane .new-pen-toggle { margin: -4px 0 6px; }
+.tool-pane .new-pen { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 8px; }
+.tool-pane .new-pen label.field > span.row { display: flex; gap: 6px; align-items: center; }
+.tool-pane .new-pen label.field > span.row input:not([type=color]) { flex: 1; min-width: 0; }
+.tool-pane .new-pen input[type=color] { width: 36px; height: 32px; flex: none; padding: 0; }
 /* layers: one compact row each; the open one shows its settings */
 .layer { padding: 4px 6px; margin-bottom: 4px; }
 .layer.open { border-color: var(--accent); }
