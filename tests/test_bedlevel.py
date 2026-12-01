@@ -47,9 +47,8 @@ class TestDriver(unittest.TestCase):
         cfg = json.loads((ROOT / "config" / "machine.json").read_text())
         cfg["servo"] = dict(SERVO)
         cfg.pop("pen_pot", None)
-        p = cfg["paper"]
-        m = p.get("margin_mm", 15.0)
-        xs, ys = bedlevel.points(p["x0"] + m, p["y0"] + m, p["width"] - 2 * m, p["height"] - 2 * m)
+        xs, ys = bedlevel.points(*bedlevel.sheet_rect(cfg["paper"]))
+        self.paper = cfg["paper"]
         cfg["bed_level"] = bedlevel.build_map([[9, 8, 6, 4, 2]] * 3, cfg["servo"], xs, ys)   # low on the right
         self.cfg = self.tmp / "m.json"
         self.cfg.write_text(json.dumps(cfg))
@@ -85,6 +84,23 @@ class TestDriver(unittest.TestCase):
                        '<path d="M5 10 L35 10" stroke="#000" data-pressure="-0.1"/></svg>')
         r = subprocess.run(PLOT + [str(svg), "--sim", "--config", str(self.cfg)], capture_output=True, text=True, timeout=120)
         self.assertIn("data-pressure -0.1 is outside", r.stdout + r.stderr)
+
+    def dry(self, svg_text):
+        svg = self.tmp / "m.svg"
+        svg.write_text(svg_text)
+        r = subprocess.run(PLOT + [str(svg), "--sim", "--mode", "dry", "--config", str(self.cfg)],
+                           capture_output=True, text=True, timeout=120)
+        return r.stdout + r.stderr
+
+    def test_level_sheet_uses_the_margin_and_nothing_else_may(self):
+        import level_test
+        svg, (w, h), _ = level_test.build(json.loads(self.cfg.read_text()))
+        out = self.dry(svg)
+        self.assertNotIn("PROBLEM", out)
+        ph = self.paper["height"]
+        line = (f'<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="{ph}mm" viewBox="0 0 20 {ph}">'
+                f'<path d="M5 0 L5 {ph - 2 * bedlevel.EDGE}" stroke="#000"/></svg>')
+        self.assertIn("would leave the 15 mm canvas", self.dry(line))
 
 
 if __name__ == "__main__":

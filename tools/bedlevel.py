@@ -2,7 +2,7 @@
 
 The plotter lowers the pen to one servo value everywhere, so where the bed sits lower the pen touches lighter or not
 at all, and where it sits higher it presses harder. The level sheet (level_test.py) draws a ladder of strokes at
-COLS x ROWS points across the drawable area, from deeper than the saved pen-down to lighter. At each point the
+COLS x ROWS points across the whole paper (its margin too), from deeper than the saved pen-down to lighter. At each point the
 operator reads the lightest rung that still marks. That rung's touch, against the average of all points, is how much
 lower or higher the bed is there, in servo units. plot_svg.py adds it to the pen-down for every stroke (bilinear
 between the points), and along long strokes as the pen moves.
@@ -18,6 +18,7 @@ DEEPEST = -0.2
 MAX_CORRECTION = 0.25        # largest correction, as a fraction of the swing, either way
 FOLLOW_MM = 15.0             # along a stroke, the pen-down is updated this often
 FOLLOW_MIN_UNITS = 6         # and only when it changes at least this much
+EDGE = 4.0                   # mm: the level sheet reaches into the paper margin, up to this close to the paper edge
 
 
 def parse_readings(text):
@@ -76,9 +77,14 @@ def lift_at(level, x, y):
     return top * (1 - fy) + bot * fy
 
 
-def points(canvas_x, canvas_y, width, height):
-    """Machine mm of the level points on a drawable area at (canvas_x, canvas_y), size width x height."""
-    mx, my = 12.0, 16.5                         # the outer ladders (and their labels) just inside the edge
-    xs = [canvas_x + mx + (width - 2 * mx) * k / (COLS - 1) for k in range(COLS)]
-    ys = [canvas_y + my + (height - 2 * my) * k / (ROWS - 1) for k in range(ROWS)]
+def sheet_rect(paper):
+    """The level sheet covers the whole paper, margin included, EDGE inside its edges: machine mm x, y, w, h."""
+    return (paper["x0"] + EDGE, paper["y0"] + EDGE, paper["width"] - 2 * EDGE, paper["height"] - 2 * EDGE)
+
+
+def points(sheet_x, sheet_y, width, height):
+    """Machine mm of the level points on a level sheet at (sheet_x, sheet_y), size width x height."""
+    mx, top, bottom = 10.0, 16.5, 13.0          # the outer ladders (and their labels) just inside the sheet's edge
+    xs = [sheet_x + mx + (width - 2 * mx) * k / (COLS - 1) for k in range(COLS)]
+    ys = [sheet_y + top + (height - top - bottom) * k / (ROWS - 1) for k in range(ROWS)]
     return xs, ys

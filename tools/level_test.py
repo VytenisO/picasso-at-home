@@ -5,7 +5,8 @@
   level_test.py --config config/machine.json --readings "5 5 6 7 8 / 5 6 6 7 9 / 5 5 6 8 9"
                                                                         save the bed map in machine.json
 
-The sheet fills the drawable area, so it can only sit at its top-left corner. At each of 5 x 3 points it draws a
+The sheet covers the whole paper, its margin included (up to bedlevel.EDGE from the paper's edges), so it has one
+place: its corner mark at the paper's corner plus EDGE. Its strokes may use the margin (data-margin). At each of 5 x 3 points it draws a
 ladder of 11 short strokes: rung 1 (top) deeper than the saved pen-down, each rung below lighter, rung 11 the
 lightest. Where the bed is low only the top rungs mark; where it is high the lower ones mark too. Read, at every
 point, the LAST rung that still makes a clean line (0 if none marks) and enter the numbers row by row, top row first,
@@ -28,20 +29,16 @@ RUNG_LEN, RUNG_PITCH = 12.0, 2.4         # mm
 LABEL_PRESSURE = -0.12                   # text and marks: deep enough to show on the low side of the bed
 
 
-def canvas(cfg):
-    p = cfg["paper"]
-    m = p.get("margin_mm", 15.0)
-    return p["x0"] + m, p["y0"] + m, p["width"] - 2 * m, p["height"] - 2 * m
 
 
 def stroke(pts, pressure):
     d = " L".join(f"{'M' if k == 0 else ''}{x:.3f},{y:.3f}" for k, (x, y) in enumerate(pts))
-    return f'<path d="{d}" data-pressure="{pressure:g}" data-no-level="1" data-speed="15"/>'
+    return (f'<path d="{d}" data-pressure="{pressure:g}" data-no-level="1" data-speed="15" '
+            f'data-margin="{bedlevel.EDGE:g}"/>')
 
 
 def build(cfg, pen=None, colour=None):
-    cx0, cy0, w, h = canvas(cfg)
-    w, h = w - 0.4, h - 0.4                       # inside the drawable area, so it fits only at its corner
+    cx0, cy0, w, h = bedlevel.sheet_rect(cfg["paper"])     # the whole paper, its margin too
     xs, ys = bedlevel.points(cx0, cy0, w, h)
     marks = [[(0.0, 3.0), (0.0, 0.0), (3.0, 0.0)]]
     # header and how to read it, in the gap between rows A and B (the ladders reach the sheet's edges)
@@ -83,14 +80,12 @@ def main():
     a = ap.parse_args()
     cfg_path = pathlib.Path(a.config)
     cfg = json.loads(cfg_path.read_text())
-    cx0, cy0, w, h = canvas(cfg)
-
     if a.readings is not None:
         try:
             readings = bedlevel.parse_readings(a.readings)
         except ValueError as e:
             sys.exit(str(e))
-        xs, ys = bedlevel.points(cx0, cy0, w - 0.4, h - 0.4)
+        xs, ys = bedlevel.points(*bedlevel.sheet_rect(cfg["paper"]))
         level = bedlevel.build_map(readings, cfg["servo"], xs, ys)
         level["measured"] = datetime.date.today().isoformat()
         cfg["bed_level"] = level

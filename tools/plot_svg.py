@@ -693,6 +693,11 @@ def load_svg(path, ignore_unsupported):
                 pass
         if el.get("data-no-level") is not None:
             cur["no_level"] = el.get("data-no-level") not in ("0", "false")
+        if el.get("data-margin") is not None:
+            try:                                          # may use the paper margin, this close to the paper edge
+                cur["margin"] = min(50.0, max(2.0, float(el.get("data-margin"))))
+            except ValueError:
+                pass
         for attr, k in (("data-lift-early", "lift_early"), ("data-lift-rate", "lift_rate"),
                         ("data-down-wait", "down_wait"), ("data-end-wait", "end_wait")):
             if el.get(attr) is not None:
@@ -722,6 +727,7 @@ def load_svg(path, ignore_unsupported):
         meta = {"color": cur.get("color") or "#000000", "layer": cur.get("layer"), "pressure": cur.get("pressure"),
                 "obj": cur.get("obj"), "speed": cur.get("speed"), "seam": cur.get("seam"), "page": cur.get("page"),
                 "clip": cur.get("clip"), "asis": cur.get("asis"), "no_level": cur.get("no_level"),
+                "margin": cur.get("margin"),
                 **{k: cur[k] for k in LIMITS_LIFT if k in cur}}
         fv = style_prop(el, "fill")
         if fv is not None:
@@ -841,7 +847,7 @@ def prepare(polys, metas, eps, join_tol, scale, dx, dy):
     merged, mmeta = [], []
     # strokes join only within one ink, pen pressure, object, speed and filled shape
     key = lambda m: (m.get("color"), m.get("layer"), m.get("pressure"), m.get("obj"), m.get("speed"),  # noqa: E731
-                     m.get("shape"), m.get("asis"), m.get("outline_of"),
+                     m.get("shape"), m.get("asis"), m.get("outline_of"), m.get("no_level"), m.get("margin"),
                      tuple(m.get(k) for k in LIMITS_LIFT))
     for p, m in zip(sp, metas):
         same_ink = merged and key(m) == key(mmeta[-1]) and not m.get("asis")
@@ -1618,7 +1624,9 @@ def main():
     # The anchor is on the PAPER (where the operator places the carriage);
     # the drawing goes into the target rectangle — the region if chosen, else
     # the inset canvas. Shift by the difference between the two anchor points.
-    tx0, ty0, tx1, ty1 = region if region else (cx0, cy0, cx1, cy1)
+    # A sheet whose every stroke may use the paper margin (the bed level sheet) goes on the paper, not the canvas.
+    edge = min(m["margin"] for m in metas) if metas and all(m.get("margin") for m in metas) else None
+    tx0, ty0, tx1, ty1 = region if region else (cx0, cy0, cx1, cy1) if edge is None else         (px0 + edge, py0 + edge, px1 - edge, py1 - edge)
     if region:
         shift_x = shift_y = 0.0   # S is already the region's anchor point
     elif a.anchor == "top-left":
@@ -1787,10 +1795,24 @@ def main():
     if a.start_x > px1 + 0.5 or a.start_y > py1 + 0.5:
         problems.append(f"carriage start S=({a.start_x:.1f},{a.start_y:.1f}) mm is past the paper "
                         f"({px0:.1f}..{px1:.1f} x {py0:.1f}..{py1:.1f} mm)")
-    if abs_x0 < tx0 - 0.5 or abs_y0 < ty0 - 0.5 or abs_x1 > tx1 + 0.5 or abs_y1 > ty1 + 0.5:
-        rname = "region" if region else f"{margin:.0f} mm canvas"
-        problems.append(f"drawing would leave the {rname} ({tx0:.1f}..{tx1:.1f} x {ty0:.1f}..{ty1:.1f} mm); "
-                        f"it covers {abs_x0:.1f}..{abs_x1:.1f} x {abs_y0:.1f}..{abs_y1:.1f} mm — adjust the region or --width/--x0/--y0")
+    # Strokes marked data-margin may reach into the paper margin, up to that close to the paper edge; the rest
+    # stay on the canvas (or region).
+    for ix, (lx0, ly0, lx1, ly1), rname in (
+            ([i for i, m in enumerate(metas) if not m.get("margin")],
+             (tx0, ty0, tx1, ty1) if edge is None else (cx0, cy0, cx1, cy1),
+             "region" if region else f"{margin:.0f} mm canvas"),
+            ([i for i, m in enumerate(metas) if m.get("margin")], (None,) * 4, "paper")):
+        if not ix:
+            continue
+        if lx0 is None:
+            e = min(metas[i]["margin"] for i in ix)
+            lx0, ly0, lx1, ly1 = px0 + e, py0 + e, px1 - e, py1 - e
+            rname = f"paper less {e:g} mm"
+        bx0, by0, bx1, by1 = bbox([strokes[i] for i in ix])
+        bx0, by0, bx1, by1 = (a.start_x + bx0 + ox, a.start_y + by0 + oy, a.start_x + bx1 + ox, a.start_y + by1 + oy)
+        if bx0 < lx0 - 0.5 or by0 < ly0 - 0.5 or bx1 > lx1 + 0.5 or by1 > ly1 + 0.5:
+            problems.append(f"drawing would leave the {rname} ({lx0:.1f}..{lx1:.1f} x {ly0:.1f}..{ly1:.1f} mm); "
+                            f"it covers {bx0:.1f}..{bx1:.1f} x {by0:.1f}..{by1:.1f} mm — adjust the region or --width/--x0/--y0")
     log(f"""
 Drawing        : {w_mm * scale:.1f} x {h_mm * scale:.1f} mm ({len(polys)} source paths -> {len(strokes)} strokes, {pts} points after simplify {a.simplify} mm)
 Placement      : {a.anchor} at S
@@ -1835,7 +1857,7 @@ Servo          : up {cfg['servo']['pen_up']}  down {cfg['servo']['pen_down']}"""
     summary = {"svg": a.svg, "mode": a.mode, "strokes": len(strokes), "points": pts, "est_seconds": secs,
                "bbox_machine_mm": [abs_x0, abs_y0, abs_x1, abs_y1], "problems": problems, "args": vars(a),
                "paper_mm": [px0, py0, px1, py1], "canvas_mm": [cx0, cy0, cx1, cy1],
-               "region_mm": list(region) if region else None,
+               "region_mm": list(region) if region else None, "margin_edge": edge,
                "on_paper": on_paper, "anchor": a.anchor,
                "layers": [{"key": layer_key(k), "color": k[0], "label": k[1], "name": color_label(k), "strokes": len(ix),
                            "enabled": lset[gi].get("enabled", True), "speed": lset[gi].get("speed") or a.speed,

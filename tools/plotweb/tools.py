@@ -103,9 +103,9 @@ REGISTRY = {t.id: t for t in [
               "each labelled on the sheet, in one run. Then save what worked with Gel pen results."),
     Tool("level_sheet", "Bed level sheet", "sheet", [PEN, PEN_LABEL],
          lambda s, p: _script(s, "level_test.py") + _sheet_common(s, p) + ["--config", str(s.machine_path)],
-         help="Ladders of light-to-deep strokes at 15 points over the drawable area: where the bed is low only the "
-              "deep rungs mark. Fills the drawable area; plot it on an empty bed, then save the readings with Bed level "
-              "readings. Any pen that marks at a light touch."),
+         help="Ladders of light-to-deep strokes at 15 points over the whole paper, its margin too: where the bed is "
+              "low only the deep rungs mark. Covers the paper to 4 mm from its edges; plot it on an empty bed, then "
+              "save the readings with Bed level readings. Any pen that marks at a light touch."),
     Tool("lost_sheet", "Lost-steps sheet", "sheet", [
         PEN, {"key": "minutes", "label": "Run time at stress speed", "type": "number", "default": 20, "min": 2,
               "max": 120, "step": 1, "unit": "min"},

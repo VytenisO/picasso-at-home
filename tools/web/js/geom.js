@@ -161,7 +161,14 @@ export function canvasRect() {
   return { paper: [px0, py0, pw, ph], canvas: [px0 + m.margin, py0 + m.margin, px0 + pw - m.margin, py0 + ph - m.margin] };
 }
 
+// The canvas, or for a sheet that covers the paper (the bed level sheet) the paper less its edge.
+export function allowed(o) {
+  const { paper: p, canvas } = canvasRect();
+  const n = state.naturals && state.naturals[o.file], e = n && n.geom && n.geom.edge;
+  return e ? [p[0] + e, p[1] + e, p[0] + p[2] - e, p[1] + p[3] - e] : canvas;
+}
+
 export function outside(o) {
-  const c = canvasRect().canvas, b = bounds([o]);
+  const c = allowed(o), b = bounds([o]);
   return b.x0 < c[0] - 0.5 || b.y0 < c[1] - 0.5 || b.x1 > c[2] + 0.5 || b.y1 > c[3] + 0.5;
 }

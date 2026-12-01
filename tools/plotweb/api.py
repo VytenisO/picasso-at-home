@@ -160,6 +160,8 @@ class App:
         b = sm["bbox_machine_mm"]
         g = {"svg_hash": digest, "raw_x": b[0], "raw_y": b[1], "raw_w": b[2] - b[0], "raw_h": b[3] - b[1],
              "doc_w": sm["doc_mm"][0], "doc_h": sm["doc_mm"][1]}
+        if sm.get("margin_edge"):
+            g["edge"] = sm["margin_edge"]        # the bed level sheet: it covers the paper, this far inside its edges
         tmp.write_text(json.dumps({"geom": g, "strokes": _thin(pv["strokes"]),
                                    "layers": [{k: ly.get(k) for k in ("key", "name", "color", "strokes")}
                                               for ly in sm["layers"]]}, separators=(",", ":")))

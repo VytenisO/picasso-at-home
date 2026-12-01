@@ -333,7 +333,11 @@ export async function addFile(id, { select: pick = true, at = null, replace = []
     else if (b.y1 + gap + o.h <= c[3]) { o.x = c[0]; o.y = G.r2(b.y1 + gap); }
   }
   if (at) { o.x = G.r2(at[0]); o.y = G.r2(at[1]); }
-  if (corner && others.length) {
+  if (g.edge) {
+    // the bed level sheet covers the paper: it has one place, full size
+    const p = G.canvasRect().paper;
+    Object.assign(o, { x: G.r2(p[0] + g.edge), y: G.r2(p[1] + g.edge), w: G.r2(g.raw_w), h: G.r2(g.raw_h) });
+  } else if (corner && others.length) {
     // the first canvas corner (bottom right, bottom left, top right, top left) where it overlaps nothing
     const hit = (x, y) => others.some((q) => { const b = G.bounds([q]); return x < b.x1 && x + o.w > b.x0 && y < b.y1 && y + o.h > b.y0; });
     const spots = [[c[2] - o.w, c[3] - o.h], [c[0], c[3] - o.h], [c[2] - o.w, c[1]], [c[0], c[1]]];
