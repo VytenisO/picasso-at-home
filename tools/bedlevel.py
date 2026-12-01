@@ -18,7 +18,7 @@ DEEPEST = -0.2
 MAX_CORRECTION = 0.25        # largest correction, as a fraction of the swing, either way
 FOLLOW_MM = 15.0             # along a stroke, the pen-down is updated this often
 FOLLOW_MIN_UNITS = 6         # and only when it changes at least this much
-EDGE = 4.0                   # mm: the level sheet reaches into the paper margin, up to this close to the paper edge
+EDGE = 12.0                  # mm: the level sheet reaches into the paper margin, up to this close to the paper edge
 
 
 def parse_readings(text):
