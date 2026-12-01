@@ -44,8 +44,15 @@ def build(cfg, pen=None, colour=None):
     w, h = w - 0.4, h - 0.4                       # inside the drawable area, so it fits only at its corner
     xs, ys = bedlevel.points(cx0, cy0, w, h)
     marks = [[(0.0, 3.0), (0.0, 0.0), (3.0, 0.0)]]
+    # header and how to read it, in the gap between rows A and B (the ladders reach the sheet's edges)
+    hy = (ys[0] + ys[1]) / 2 - cy0 - 4.0
     title = f"Bed level - place at X {cx0:g} Y {cy0:g} - rung 1 deepest, 11 lightest"
-    marks += sheet_text.header(title, pen, colour, x=5.0, y=3.0)
+    marks += sheet_text.header(title, pen, colour, x=xs[0] - cx0 - 6.0, y=hy)
+    for n, line in enumerate(("At each ladder, find the LAST rung that draws a clean, unbroken line (0 if none).",
+                              "Pen tests, Bed level readings: row A, then B, then C, each 1 to 5 left to right, rows "
+                              "split by /",
+                              "e.g.  7 7 6 5 4 / 7 6 6 5 3 / 6 6 5 4 3")):
+        marks += sheet_text.text(line, xs[0] - cx0 - 6.0, hy + 5.0 + n * 4.0, 1.4)
     rungs = []
     for r, my in enumerate(ys):
         for c, mx in enumerate(xs):
@@ -55,8 +62,7 @@ def build(cfg, pen=None, colour=None):
             for k, frac in enumerate(bedlevel.RUNGS):
                 yy = top + k * RUNG_PITCH
                 rungs.append(stroke([(x - RUNG_LEN / 2, yy), (x + RUNG_LEN / 2, yy)], frac))
-                if k % 2 == 0:
-                    marks += sheet_text.text(f"{k + 1}", x - RUNG_LEN / 2 - 1.0, yy + 0.6, 1.0, align="right")
+                marks += sheet_text.text(f"{k + 1}", x - RUNG_LEN / 2 - 1.0, yy + 0.6, 1.0, align="right")
     body = "".join(stroke(p, LABEL_PRESSURE) for p in marks) + "\n" + "\n".join(rungs)
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.2f}mm" height="{h:.2f}mm" viewBox="0 0 {w:.2f} {h:.2f}">\n'
            f'<!-- bed level sheet: {bedlevel.COLS} x {bedlevel.ROWS} ladders, rung pressures {bedlevel.RUNGS} -->\n'

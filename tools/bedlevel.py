@@ -78,7 +78,7 @@ def lift_at(level, x, y):
 
 def points(canvas_x, canvas_y, width, height):
     """Machine mm of the level points on a drawable area at (canvas_x, canvas_y), size width x height."""
-    mx, my = 18.0, 22.0                         # room for a ladder around each point
+    mx, my = 12.0, 16.5                         # the outer ladders (and their labels) just inside the edge
     xs = [canvas_x + mx + (width - 2 * mx) * k / (COLS - 1) for k in range(COLS)]
     ys = [canvas_y + my + (height - 2 * my) * k / (ROWS - 1) for k in range(ROWS)]
     return xs, ys
