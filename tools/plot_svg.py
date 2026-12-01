@@ -693,6 +693,8 @@ def load_svg(path, ignore_unsupported):
                 pass
         if el.get("data-no-level") is not None:
             cur["no_level"] = el.get("data-no-level") not in ("0", "false")
+        if el.get("data-level-check") is not None:
+            cur["level_check"] = el.get("data-level-check") not in ("0", "false")   # check sheet: deeper, map on
         if el.get("data-margin") is not None:
             try:                                          # may use the paper margin, this close to the paper edge
                 cur["margin"] = min(50.0, max(2.0, float(el.get("data-margin"))))
@@ -727,7 +729,7 @@ def load_svg(path, ignore_unsupported):
         meta = {"color": cur.get("color") or "#000000", "layer": cur.get("layer"), "pressure": cur.get("pressure"),
                 "obj": cur.get("obj"), "speed": cur.get("speed"), "seam": cur.get("seam"), "page": cur.get("page"),
                 "clip": cur.get("clip"), "asis": cur.get("asis"), "no_level": cur.get("no_level"),
-                "margin": cur.get("margin"),
+                "margin": cur.get("margin"), "level_check": cur.get("level_check"),
                 **{k: cur[k] for k in LIMITS_LIFT if k in cur}}
         fv = style_prop(el, "fill")
         if fv is not None:
@@ -847,7 +849,7 @@ def prepare(polys, metas, eps, join_tol, scale, dx, dy):
     merged, mmeta = [], []
     # strokes join only within one ink, pen pressure, object, speed and filled shape
     key = lambda m: (m.get("color"), m.get("layer"), m.get("pressure"), m.get("obj"), m.get("speed"),  # noqa: E731
-                     m.get("shape"), m.get("asis"), m.get("outline_of"), m.get("no_level"), m.get("margin"),
+                     m.get("shape"), m.get("asis"), m.get("outline_of"), m.get("no_level"), m.get("margin"), m.get("level_check"),
                      tuple(m.get(k) for k in LIMITS_LIFT))
     for p, m in zip(sp, metas):
         same_ink = merged and key(m) == key(mmeta[-1]) and not m.get("asis")
@@ -1829,7 +1831,8 @@ Ink layers     : {len(groups)}  ({', '.join(f'{color_label(k)}: {len(ix)} stroke
 Servo          : up {cfg['servo']['pen_up']}  down {cfg['servo']['pen_down']}""")
     used = sorted({m["pressure"] for m in metas if m.get("pressure") is not None})
     for pr in sorted({m["pressure"] for m in metas if m.get("pressure") is not None
-                      and not (bedlevel.DEEPEST if m.get("no_level") else 0.0) <= m["pressure"] <= MAX_PRESSURE}):
+                      and not (bedlevel.DEEPEST if m.get("no_level") or m.get("level_check") else 0.0)
+                      <= m["pressure"] <= MAX_PRESSURE}):
         problems.append(f"data-pressure {pr} is outside 0..{MAX_PRESSURE} (0 = configured pen-down, larger = lighter; "
                         f"never deeper than the configured pen-down, except the bed level sheet's rungs down to "
                         f"{bedlevel.DEEPEST})")

@@ -33,6 +33,16 @@ class TestMap(unittest.TestCase):
         cap = bedlevel.MAX_CORRECTION * (SERVO["pen_up"] - SERVO["pen_down"])
         self.assertTrue(all(abs(v) <= cap for r in m["lift"] for v in r))
 
+    def test_check_readings_refine_the_map(self):
+        xs, ys = [0, 10, 20, 30, 40], [0, 10, 20]
+        m = bedlevel.build_map([[9, 8, 6, 4, 2]] * 3, SERVO, xs, ys)
+        same = bedlevel.refine(m, [[6, 6, 6, 6, 6]] * 3, SERVO)
+        self.assertEqual(same["lift"], m["lift"])                       # every ladder alike: nothing to change
+        r = bedlevel.refine(m, [[6, 6, 6, 6, 4]] * 3, SERVO)
+        self.assertLess(r["lift"][0][4], m["lift"][0][4])               # stopped early: deeper there
+        self.assertGreater(r["lift"][0][0], m["lift"][0][0])            # (relative to the average)
+        self.assertEqual(r["x"], m["x"])
+
     def test_lift_at_is_bilinear_and_held_at_the_edges(self):
         lv = {"x": [0, 10], "y": [0, 10], "lift": [[0, 100], [100, 200]]}
         self.assertEqual(bedlevel.lift_at(lv, 5, 5), 100)
@@ -77,6 +87,14 @@ class TestDriver(unittest.TestCase):
         c = self.cmds('<path d="M5 10 L235 10" stroke="#000" data-no-level="1" data-pressure="-0.18"/>')
         self.assertNotIn("SP,0,0", c)
         self.assertIn(f"SC,5,{round(13040 - 0.18 * 960)}", c)
+
+    def test_check_sheet_strokes_follow_the_map_and_may_go_deeper(self):
+        c = self.cmds('<path d="M5 10 L235 10" stroke="#000" data-level-check="1" data-pressure="-0.18"/>')
+        self.assertIn("SP,0,0", c)                                     # follows the bed along the stroke
+        import level_test
+        svg, _, _ = level_test.build(json.loads(self.cfg.read_text()), check=True)
+        self.assertNotIn("data-no-level", svg)
+        self.assertNotIn("PROBLEM", self.dry(svg))
 
     def test_deeper_than_pen_down_refused_outside_the_level_sheet(self):
         svg = self.tmp / "d.svg"

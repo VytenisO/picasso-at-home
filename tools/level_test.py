@@ -31,24 +31,32 @@ LABEL_PRESSURE = -0.12                   # text and marks: deep enough to show o
 
 
 
-def stroke(pts, pressure):
+def stroke(pts, pressure, check=False):
     d = " L".join(f"{'M' if k == 0 else ''}{x:.3f},{y:.3f}" for k, (x, y) in enumerate(pts))
-    return (f'<path d="{d}" data-pressure="{pressure:g}" data-no-level="1" data-speed="15" '
+    level = 'data-level-check="1"' if check else 'data-no-level="1"'      # check: the bed map applies
+    return (f'<path d="{d}" data-pressure="{pressure:g}" {level} data-speed="15" '
             f'data-margin="{bedlevel.EDGE:g}"/>')
 
 
-def build(cfg, pen=None, colour=None):
+def build(cfg, pen=None, colour=None, check=False):
     cx0, cy0, w, h = bedlevel.sheet_rect(cfg["paper"])     # the whole paper, its margin too
     xs, ys = bedlevel.points(cx0, cy0, w, h)
     marks = [[(0.0, 3.0), (0.0, 0.0), (3.0, 0.0)]]
     # header and how to read it, in the gap between rows A and B (the ladders reach the sheet's edges)
     hy = (ys[0] + ys[1]) / 2 - cy0 - 4.0
-    title = f"Bed level - place at X {cx0:g} Y {cy0:g} - rung 1 deepest, 11 lightest"
+    if check:
+        title = f"Bed level CHECK, map on - place at X {cx0:g} Y {cy0:g} - rung 1 deepest, 11 lightest"
+        lines = ("With the bed map on, every ladder should stop at about the same rung. Find the LAST clean rung "
+                 "of each.",
+                 "Pen tests, Bed level check readings: row A, then B, then C, each 1 to 5 left to right, rows split by /",
+                 "The map is adjusted where a ladder stops early or late.")
+    else:
+        title = f"Bed level - place at X {cx0:g} Y {cy0:g} - rung 1 deepest, 11 lightest"
+        lines = ("At each ladder, find the LAST rung that draws a clean, unbroken line (0 if none).",
+                 "Pen tests, Bed level readings: row A, then B, then C, each 1 to 5 left to right, rows split by /",
+                 "e.g.  7 7 6 5 4 / 7 6 6 5 3 / 6 6 5 4 3")
     marks += sheet_text.header(title, pen, colour, x=xs[0] - cx0 - 6.0, y=hy)
-    for n, line in enumerate(("At each ladder, find the LAST rung that draws a clean, unbroken line (0 if none).",
-                              "Pen tests, Bed level readings: row A, then B, then C, each 1 to 5 left to right, rows "
-                              "split by /",
-                              "e.g.  7 7 6 5 4 / 7 6 6 5 3 / 6 6 5 4 3")):
+    for n, line in enumerate(lines):
         marks += sheet_text.text(line, xs[0] - cx0 - 6.0, hy + 5.0 + n * 4.0, 1.4)
     rungs = []
     for r, my in enumerate(ys):
@@ -58,9 +66,9 @@ def build(cfg, pen=None, colour=None):
             marks += sheet_text.text(f"{'ABC'[r]}{c + 1}", x - RUNG_LEN / 2, top - 2.0, 1.4)
             for k, frac in enumerate(bedlevel.RUNGS):
                 yy = top + k * RUNG_PITCH
-                rungs.append(stroke([(x - RUNG_LEN / 2, yy), (x + RUNG_LEN / 2, yy)], frac))
+                rungs.append(stroke([(x - RUNG_LEN / 2, yy), (x + RUNG_LEN / 2, yy)], frac, check))
                 marks += sheet_text.text(f"{k + 1}", x - RUNG_LEN / 2 - 1.0, yy + 0.6, 1.0, align="right")
-    body = "".join(stroke(p, LABEL_PRESSURE) for p in marks) + "\n" + "\n".join(rungs)
+    body = "".join(stroke(p, LABEL_PRESSURE, check) for p in marks) + "\n" + "\n".join(rungs)
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w:.2f}mm" height="{h:.2f}mm" viewBox="0 0 {w:.2f} {h:.2f}">\n'
            f'<!-- bed level sheet: {bedlevel.COLS} x {bedlevel.ROWS} ladders, rung pressures {bedlevel.RUNGS} -->\n'
            f'<g fill="none" stroke="#000" stroke-width="0.3" stroke-linecap="round">\n{body}\n</g>\n</svg>\n')
@@ -75,18 +83,30 @@ def main():
     ap.add_argument("--no-pen-label", action="store_true")
     ap.add_argument("--out-dir", default=str(ROOT / "input"))
     ap.add_argument("--backup-dir", help="with --readings: copy machine.json here first")
+    ap.add_argument("--check", action="store_true",
+                    help="the check sheet: the same ladders with the saved bed map on (it must exist)")
+    ap.add_argument("--check-readings", help="readings of the check sheet: adjust the saved map by what is left")
     ap.add_argument("--readings", help=f"{bedlevel.ROWS} rows of {bedlevel.COLS} rung numbers, top row first: "
                                        "'5 5 6 7 8 / 5 6 6 7 9 / 5 5 6 8 9'")
     a = ap.parse_args()
     cfg_path = pathlib.Path(a.config)
     cfg = json.loads(cfg_path.read_text())
-    if a.readings is not None:
+    if (a.check or a.check_readings is not None) and not bedlevel.valid(cfg.get("bed_level")):
+        sys.exit("No bed map is on: plot the bed level sheet and save its readings first (Machine, Pen depth).")
+    if a.readings is not None or a.check_readings is not None:
         try:
-            readings = bedlevel.parse_readings(a.readings)
+            readings = bedlevel.parse_readings(a.readings if a.readings is not None else a.check_readings)
         except ValueError as e:
             sys.exit(str(e))
-        xs, ys = bedlevel.points(*bedlevel.sheet_rect(cfg["paper"]))
-        level = bedlevel.build_map(readings, cfg["servo"], xs, ys)
+        if a.readings is not None:
+            xs, ys = bedlevel.points(*bedlevel.sheet_rect(cfg["paper"]))
+            level = bedlevel.build_map(readings, cfg["servo"], xs, ys)
+        else:
+            before = cfg["bed_level"]["lift"]
+            level = bedlevel.refine(cfg["bed_level"], readings, cfg["servo"])
+            print("Adjusted by the check sheet:")
+            for r, ra, rb in zip("ABC", before, level["lift"]):
+                print(f"  {r}: " + "  ".join(f"{b - a:+5d}" for a, b in zip(ra, rb)))
         level["measured"] = datetime.date.today().isoformat()
         cfg["bed_level"] = level
         if a.backup_dir:
@@ -110,11 +130,11 @@ def main():
         if a.pen not in pens:
             sys.exit(f"unknown pen {a.pen!r}")
         pen, colour = a.pen, pens[a.pen].get("colour")
-    svg, (w, h), _ = build(cfg, pen, colour)
+    svg, (w, h), _ = build(cfg, pen, colour, a.check)
     out = pathlib.Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    svg_path = out / f"level_{stamp}.svg"
+    svg_path = out / f"level{'_check' if a.check else ''}_{stamp}.svg"
     svg_path.write_text(svg, encoding="utf-8")
     print(f"Wrote {svg_path}  ({w:.0f} x {h:.0f} mm, {bedlevel.COLS} x {bedlevel.ROWS} ladders of {len(bedlevel.RUNGS)} rungs)")
     return 0

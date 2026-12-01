@@ -54,6 +54,17 @@ def build_map(readings, servo, xs, ys):
     return {"enabled": True, "x": [round(v, 2) for v in xs], "y": [round(v, 2) for v in ys], "lift": lift}
 
 
+def refine(level, readings, servo):
+    """Readings of the check sheet (the same ladders, plotted with this map on) -> the map with what is left added.
+    With a perfect map every ladder stops at the same rung; one that reaches further down is still high there, so it
+    gets lighter, by the same rule as build_map."""
+    swing = abs(int(servo["pen_up"]) - int(servo["pen_down"]))
+    extra = build_map(readings, servo, level["x"], level["y"])["lift"]
+    cap = MAX_CORRECTION * swing
+    lift = [[round(max(-cap, min(cap, a + b))) for a, b in zip(ra, rb)] for ra, rb in zip(level["lift"], extra)]
+    return {**level, "enabled": True, "lift": lift}
+
+
 def valid(level):
     try:
         return (bool(level) and level.get("enabled", True) and len(level["x"]) >= 2 and len(level["y"]) >= 2

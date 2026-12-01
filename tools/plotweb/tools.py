@@ -106,6 +106,10 @@ REGISTRY = {t.id: t for t in [
          help="Ladders of light-to-deep strokes at 15 points over the whole paper, its margin too: where the bed is "
               "low only the deep rungs mark. Covers the paper to 12 mm from its edges; plot it on an empty bed, then "
               "save the readings with Bed level readings. Any pen that marks at a light touch."),
+    Tool("level_check_sheet", "Bed level check sheet", "sheet", [PEN, PEN_LABEL],
+         lambda s, p: _script(s, "level_test.py") + _sheet_common(s, p) + ["--config", str(s.machine_path), "--check"],
+         help="The bed level ladders again, with the saved bed map on: where the map is right every ladder stops at "
+              "about the same rung. Save what you see with Bed level check readings to fine-tune the map."),
     Tool("lost_sheet", "Lost-steps sheet", "sheet", [
         PEN, {"key": "minutes", "label": "Run time at stress speed", "type": "number", "default": 20, "min": 2,
               "max": 120, "step": 1, "unit": "min"},
@@ -169,6 +173,15 @@ REGISTRY = {t.id: t for t in [
         record_for="level_sheet",
         help="Saves the bed map and switches it on: every pen-down then follows the bed, along each stroke too. "
              "Machine, Pen depth turns it off or clears it."),
+    Tool("level_check_record", "Bed level check readings", "record", [
+        {"key": "readings", "label": "Last rung that marks", "type": "text", "default": "", "maxlength": 80,
+         "help": "From the check sheet. Row A, then B, then C, each left to right (1 to 5), rows separated by /. "
+                 "0 where nothing marked."},
+    ], lambda s, p: _script(s, "level_test.py") + ["--config", str(s.machine_path), "--check-readings",
+                                                   p["readings"], "--backup-dir", str(s.cache / "backups")],
+        record_for="level_check_sheet",
+        help="Adjusts the saved bed map: lighter where a ladder still reached further down than the others, deeper "
+             "where it stopped early."),
     Tool("pen_test", "Pen height test", "machine", [],
          lambda s, p: _script(s, "pen_test.py") + ["--config", str(s.machine_path)],
          confirm="Only the pen servo moves (the carriage does not). The pen may touch the paper. Keep fingers "
@@ -213,7 +226,7 @@ def clamp_tool_params(tool, raw, pens):
             raise ValueError("Levels must be a comma-separated list of numbers, e.g. 0,0.2,0.4")
         if any(not 0 <= float(x) <= 0.8 for x in out["levels"].split(",")):
             raise ValueError("Levels must be between 0 and 0.8 (0 = the configured pen-down)")
-    if tool.id == "level_record":
+    if tool.id in ("level_record", "level_check_record"):
         import bedlevel
         bedlevel.parse_readings(out.get("readings") or "")      # ValueError with what is wrong
     if tool.kind == "record" and all(v is None for k, v in out.items() if k != "pen"):
