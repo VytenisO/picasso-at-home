@@ -842,6 +842,13 @@
               <button type="button" id="potKeep" title="Store the knob's depth as the saved pen-down, so the knob can be switched off or removed">Keep as pen-down</button></div>
           </form>
         </div>
+        <div id="levelBox">
+          <h3 title="A warped or tilted bed: the pen-down follows the bed's height, measured with the bed level sheet, at each stroke start and every 15 mm along a stroke">Bed level</h3>
+          <p class="note" id="levelLive"></p>
+          <label class="check"><input type="checkbox" id="levelOn"> Follow the bed</label>
+          <div class="row"><button type="button" id="levelMeasure" title="Pen tests: the bed level sheet, then its readings">Measure</button>
+            <button type="button" id="levelClear" class="danger-text" title="Remove the bed map">Clear</button></div>
+        </div>
       </section>
       <section id="tab-m-pens" role="tabpanel" hidden>
         <p class="hint">Each pen's colour and width (as drawn in Ink view), and the speed and pressure a layer takes when you choose it.</p>

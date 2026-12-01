@@ -421,6 +421,28 @@ class TestApi(SimServer):
         self.assertNotIn("lift_rate", pens["bic"])
         self.assertNotIn("lift_early_mm", pens["marker"])
 
+    def test_09c_bed_level(self):
+        code, r = self.call("POST", "/api/tools/run", {"tool": "level_sheet", "params": {"pen": "bic"}})
+        self.assertEqual(code, 200, r)
+        code, r = self.call("POST", "/api/machine/level", {"enabled": True})
+        self.assertEqual(code, 400)                                      # nothing measured yet
+        code, r = self.call("POST", "/api/tools/run", {"tool": "level_record", "params": {"readings": "5 5 6 7 8"}})
+        self.assertEqual(code, 400)
+        self.assertIn("rows", r["error"])
+        code, r = self.call("POST", "/api/tools/run", {"tool": "level_record",
+                                                      "params": {"readings": "9 8 6 4 2 / 9 8 6 4 2 / 9 8 6 4 3"}})
+        self.assertEqual(code, 200, r)
+        code, me = self.call("GET", "/api/me")
+        lv = me["machine_cfg"]["bed_level"]
+        self.assertTrue(lv["enabled"])
+        self.assertGreater(lv["lift"][0][0], 0)
+        self.assertLess(lv["lift"][0][4], 0)
+        code, r = self.call("POST", "/api/machine/level", {"enabled": False})
+        self.assertEqual(code, 200, r)
+        self.assertFalse(r["me"]["machine_cfg"]["bed_level"]["enabled"])
+        code, r = self.call("POST", "/api/machine/level", {"clear": True})
+        self.assertIsNone(r["me"]["machine_cfg"]["bed_level"])
+
     def test_10_pen_test_needs_confirmation(self):
         code, r = self.call("POST", "/api/tools/run", {"tool": "pen_test"})
         self.assertEqual(code, 400)

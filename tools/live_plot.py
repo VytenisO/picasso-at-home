@@ -136,7 +136,8 @@ class Session:
             pts = [(self.cx0 + x, self.baseline + y) for x, y in st["pts"]]
             sp = [self.steps(x, y) for x, y in pts]
             p.move_to(*sp[0], a.travel_speed)
-            p.set_pressure(a.pressure if a.pressure is not None else st["p"])
+            p.set_pressure(a.pressure if a.pressure is not None else st["p"],
+                           at=p.mm_at(sp[0]) if p.level else None)      # the bed map, for this stroke's start
             p.pen(False, a.pen_delay)
             p.move_path(sp[1:], a.speed)
             p.pen(True, a.pen_delay)

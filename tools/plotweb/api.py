@@ -93,7 +93,7 @@ class App:
                 "machine_cfg": {"travel": cfg.get("travel_mm"), "signs": {a: cfg["axis"][a].get("sign", 1) for a in ("x", "y")},
                                 "limits": cfg.get("limits") or {}, "ceilings": CEILINGS,
                                 "steps_per_mm": cfg.get("steps_per_mm"), "measured": cfg.get("measured"),
-                                "pen_pot": penpot.settings(cfg)}
+                                "pen_pot": penpot.settings(cfg), "bed_level": cfg.get("bed_level")}
                 if authed else None}
 
     def state(self):
@@ -2106,6 +2106,11 @@ class Handler(BaseHTTPRequestHandler):
                                 f"and {pot['adc_deep']} (deep), deepest {pot['depth_max']} servo units.")
         self.send(200, {"me": self.app.me(True)})
 
+    def r_level(self):
+        lv = self._config_edit(machinecfg.set_level, self.json_body())
+        self.app.ev.log("info", "Bed map removed." if lv is None else f"Bed level {'on' if lv.get('enabled', True) else 'off'}.")
+        self.send(200, {"me": self.app.me(True)})
+
     def r_pot_keep(self):
         pot = getattr(self.app, "button", None) and self.app.button.pot
         if not pot or pot.get("pen_down") is None:
@@ -2317,6 +2322,7 @@ ROUTES_POST = {
     "/api/machine/settings": (Handler.r_machine_settings, True),
     "/api/machine/pot": (Handler.r_pot, True),
     "/api/machine/pot/keep": (Handler.r_pot_keep, True),
+    "/api/machine/level": (Handler.r_level, True),
     "/api/pens/save": (Handler.r_pen_save, True),
     "/api/pens/delete": (Handler.r_pen_delete, True),
     "/api/pens/import": (Handler.r_pens_import, True),

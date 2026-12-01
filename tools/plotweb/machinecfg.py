@@ -136,6 +136,23 @@ def set_pot(settings, raw):
     return cfg["pen_pot"]
 
 
+def set_level(settings, raw):
+    """The bed map (machine.json "bed_level", made by the level sheet): {"enabled": bool} switches it, {"clear": true}
+    removes it. -> the map, or None."""
+    raw = raw if isinstance(raw, dict) else {}
+    cfg = json.loads(settings.machine_path.read_text())
+    if raw.get("clear") is True:
+        cfg.pop("bed_level", None)
+    elif "enabled" in raw:
+        if not cfg.get("bed_level"):
+            raise ConfigError("There is no bed map yet: plot the bed level sheet and save its readings first.")
+        cfg["bed_level"]["enabled"] = raw["enabled"] is True
+    else:
+        raise ConfigError("Nothing to change.")
+    _write(settings, settings.machine_path, cfg)
+    return cfg.get("bed_level")
+
+
 def keep_pen_down(settings, value):
     """Store the depth the knob set as servo.pen_down, so the knob can be switched off or removed. Same side of
     pen-up as before and within the servo limits."""

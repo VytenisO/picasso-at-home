@@ -1,0 +1,84 @@
+"""Bed level: the pen-down follows a warped or tilted bed.
+
+The plotter lowers the pen to one servo value everywhere, so where the bed sits lower the pen touches lighter or not
+at all, and where it sits higher it presses harder. The level sheet (level_test.py) draws a ladder of strokes at
+COLS x ROWS points across the drawable area, from deeper than the saved pen-down to lighter. At each point the
+operator reads the lightest rung that still marks. That rung's touch, against the average of all points, is how much
+lower or higher the bed is there, in servo units. plot_svg.py adds it to the pen-down for every stroke (bilinear
+between the points), and along long strokes as the pen moves.
+
+machine.json "bed_level": {"enabled": bool, "x": [machine mm] * COLS, "y": [machine mm] * ROWS,
+  "lift": [[servo units, + = lighter there] * COLS] * ROWS, "measured": "YYYY-MM-DD"}
+"""
+COLS, ROWS = 5, 3
+# Rung k (1 = top) is drawn at pressure RUNGS[k-1]: a fraction of the swing from the saved pen-down toward pen-up,
+# negative = deeper than pen-down (level sheet only, never below DEEPEST).
+RUNGS = [round(-0.18 + 0.06 * k, 2) for k in range(11)]
+DEEPEST = -0.2
+MAX_CORRECTION = 0.25        # largest correction, as a fraction of the swing, either way
+FOLLOW_MM = 15.0             # along a stroke, the pen-down is updated this often
+FOLLOW_MIN_UNITS = 6         # and only when it changes at least this much
+
+
+def parse_readings(text):
+    """'5 5 6 7 8 / 5 6 6 7 9 / 5 5 6 8 9' (ROWS rows of COLS rung numbers, top row first; 0 = nothing marked)
+    -> [[int]]. Raises ValueError."""
+    rows = [r.replace(",", " ").split() for r in str(text).replace(";", "/").replace("\n", "/").split("/") if r.strip()]
+    if len(rows) != ROWS or any(len(r) != COLS for r in rows):
+        raise ValueError(f"Readings: {ROWS} rows of {COLS} rung numbers, rows separated by /, e.g. "
+                         "5 5 6 7 8 / 5 6 6 7 9 / 5 5 6 8 9")
+    try:
+        out = [[int(v) for v in r] for r in rows]
+    except ValueError:
+        raise ValueError("Readings: whole rung numbers only")
+    if any(not 0 <= v <= len(RUNGS) for r in out for v in r):
+        raise ValueError(f"Readings: rung numbers 1 to {len(RUNGS)}, or 0 where nothing marked")
+    if all(v == 0 for r in out for v in r):
+        raise ValueError("Readings: nothing marked anywhere. Check the pen height first")
+    return out
+
+
+def build_map(readings, servo, xs, ys):
+    """Readings -> the bed_level "lift" grid in servo units (+ = the bed is higher there, so the pen goes lighter).
+    0 (nothing marked) counts as one rung deeper than the deepest."""
+    swing = abs(int(servo["pen_up"]) - int(servo["pen_down"]))
+    step = RUNGS[1] - RUNGS[0]
+    touch = [[(RUNGS[v - 1] if v else RUNGS[0] - step) for v in r] for r in readings]
+    mean = sum(sum(r) for r in touch) / (ROWS * COLS)
+    cap = MAX_CORRECTION * swing
+    lift = [[round(max(-cap, min(cap, (t - mean) * swing))) for t in r] for r in touch]
+    return {"enabled": True, "x": [round(v, 2) for v in xs], "y": [round(v, 2) for v in ys], "lift": lift}
+
+
+def valid(level):
+    try:
+        return (bool(level) and level.get("enabled", True) and len(level["x"]) >= 2 and len(level["y"]) >= 2
+                and len(level["lift"]) == len(level["y"]) and all(len(r) == len(level["x"]) for r in level["lift"]))
+    except (TypeError, KeyError, AttributeError):
+        return False
+
+
+def lift_at(level, x, y):
+    """Servo units to add toward pen-up at machine (x, y) mm: bilinear between the points, held at the edges."""
+    xs, ys, g = level["x"], level["y"], level["lift"]
+
+    def locate(v, a):
+        if v <= a[0]:
+            return 0, 0.0
+        if v >= a[-1]:
+            return len(a) - 2, 1.0
+        i = max(k for k in range(len(a) - 1) if a[k] <= v)
+        return i, (v - a[i]) / (a[i + 1] - a[i])
+    i, fx = locate(x, xs)
+    j, fy = locate(y, ys)
+    top = g[j][i] * (1 - fx) + g[j][i + 1] * fx
+    bot = g[j + 1][i] * (1 - fx) + g[j + 1][i + 1] * fx
+    return top * (1 - fy) + bot * fy
+
+
+def points(canvas_x, canvas_y, width, height):
+    """Machine mm of the level points on a drawable area at (canvas_x, canvas_y), size width x height."""
+    mx, my = 18.0, 22.0                         # room for a ladder around each point
+    xs = [canvas_x + mx + (width - 2 * mx) * k / (COLS - 1) for k in range(COLS)]
+    ys = [canvas_y + my + (height - 2 * my) * k / (ROWS - 1) for k in range(ROWS)]
+    return xs, ys

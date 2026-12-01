@@ -46,6 +46,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import fill as fillmod
+import bedlevel
 import motion
 import pathplan
 import penpot
@@ -690,6 +691,8 @@ def load_svg(path, ignore_unsupported):
                 cur["speed"] = min(MAX_SPEED, max(1.0, float(el.get("data-speed"))))   # a test cell's own speed
             except ValueError:
                 pass
+        if el.get("data-no-level") is not None:
+            cur["no_level"] = el.get("data-no-level") not in ("0", "false")
         for attr, k in (("data-lift-early", "lift_early"), ("data-lift-rate", "lift_rate"),
                         ("data-down-wait", "down_wait"), ("data-end-wait", "end_wait")):
             if el.get(attr) is not None:
@@ -718,7 +721,8 @@ def load_svg(path, ignore_unsupported):
             cur["asis"] = True                            # a test sheet: plotted exactly as drawn (see AS_IS)
         meta = {"color": cur.get("color") or "#000000", "layer": cur.get("layer"), "pressure": cur.get("pressure"),
                 "obj": cur.get("obj"), "speed": cur.get("speed"), "seam": cur.get("seam"), "page": cur.get("page"),
-                "clip": cur.get("clip"), "asis": cur.get("asis"), **{k: cur[k] for k in LIMITS_LIFT if k in cur}}
+                "clip": cur.get("clip"), "asis": cur.get("asis"), "no_level": cur.get("no_level"),
+                **{k: cur[k] for k in LIMITS_LIFT if k in cur}}
         fv = style_prop(el, "fill")
         if fv is not None:
             cur["fill"] = None if fv.lower() in ("none", "transparent", "currentcolor") or fv.lower().startswith("url(") \
@@ -903,6 +907,8 @@ class Plotter:
         self.ser = None
         self.caps = set()            # firmware 3.x: ES (instant stop), QS (step position readback)
         self.lift_rate = None        # SC,11 as last sent; None: untouched (the firmware default)
+        self.level = cfg.get("bed_level") if bedlevel.valid(cfg.get("bed_level")) else None   # bedlevel.py
+        self.level_on = False        # the pen-down set last follows the bed map
         self.readback = False        # the end position was read back from the board, not just counted
         self.ctl = getattr(args, "ctl", None)
         self.ms_carry = 0.0
@@ -1025,14 +1031,46 @@ class Plotter:
             if not force:
                 self.set_pressure(self.frac, force=True)
 
-    def set_pressure(self, frac, force=False):
-        """Set the next pen-down by a fraction from the configured pen-down (0, heaviest) toward pen-up (1).
-        Only call with the pen up: SC,5 takes effect at the next SP,0. The depth knob, when used, moves the 0."""
+    def mm_at(self, q):
+        """World steps -> machine mm."""
+        return self.origin[0] + q[0] / self.spmm[0], self.origin[1] + q[1] / self.spmm[1]
+
+    def down_value(self, frac, at=None):
+        """Servo pen-down for a pressure fraction (0 = the configured pen-down, larger = lighter, negative = deeper,
+        level sheet only) and, with the bed map and `at` (machine mm), the bed's height there."""
         s = self.cfg["servo"]
+        up, base = s["pen_up"], self.base_down
+        val = base + frac * (up - base)
+        if at is not None and self.level:
+            swing = abs(up - base)
+            lift = max(-bedlevel.MAX_CORRECTION * swing, min(bedlevel.MAX_CORRECTION * swing, bedlevel.lift_at(self.level, *at)))
+            val += lift * (1 if up > base else -1)
+        deep = base + (bedlevel.DEEPEST - bedlevel.MAX_CORRECTION) * (up - base)   # the deepest anything may ask
+        lo, hi = sorted((deep, up))
+        return round(max(7500, min(22000, max(lo, min(hi, val)))))
+
+    def set_pressure(self, frac, force=False, at=None):
+        """Set the next pen-down by a fraction from the configured pen-down (0, heaviest) toward pen-up (1); with `at`
+        (machine mm) it also follows the bed map there. Only call with the pen up: SC,5 takes effect at the next
+        SP,0. The depth knob, when used, moves the 0."""
         self.frac = frac or 0.0
-        val = round(self.base_down + self.frac * (s["pen_up"] - self.base_down))
+        self.level_on = at is not None and self.level is not None
+        val = self.down_value(self.frac, at)
         if val != self.down or force:
             self.cmd(f"SC,5,{val}")
+            self.down = val
+
+    def follow_level(self, q):
+        """Pen down, part way along a stroke at world steps q: a new pen-down for the bed there, queued (SC,5 is read
+        when the SP,0 is parsed, which then runs at this point of the path)."""
+        if not self.level_on:
+            return
+        val = self.down_value(self.frac, self.mm_at(q))
+        if abs(val - self.down) >= bedlevel.FOLLOW_MIN_UNITS:
+            if self.ctl:
+                self.ctl.check_stop()
+            self.cmd(f"SC,5,{val}")
+            self.cmd("SP,0,0")
             self.down = val
 
     def pen(self, up, delay=250):
@@ -1107,56 +1145,59 @@ class Plotter:
         """Absolute world-step target at up to `speed` mm/s, from rest to rest (ramped up and down)."""
         self.move_path([(tx, ty)], speed)
 
-    def move_path(self, targets, speed, lift_early=0.0, on_lift=None):
+    def move_path(self, targets, speed, cuts=()):
         """Absolute world-step targets as one path from rest to rest, at up to `speed` mm/s: slower into sharp
         corners and U-turns, back up to speed after (motion.py). A drawn stroke is one path.
-        lift_early, on_lift: on_lift() is called (it queues the lift) when the path is lift_early mm from its end
-        (at most half the path), and the rest is drawn in the air at the planned speed. -> seconds after the lift."""
+        cuts: [(mm along the path, fn)]; fn(point in world steps) is called when the path gets there, so what it
+        queues runs at that point while the carriage keeps going (the pen-down following the bed, an early lift).
+        -> seconds from the last cut to the end."""
         pts = [(self.pos[0], self.pos[1])]
         for tx, ty in targets:
             if (tx, ty) != pts[-1]:
                 pts.append((tx, ty))
-        if len(pts) < 2:
-            if on_lift:
-                on_lift()
-            return 0.0
         mm = [(x / self.spmm[0], y / self.spmm[1]) for x, y in pts]
-        split = None
-        if on_lift:
-            split = len(pts) - 1
-            total = sum(math.dist(a, b) for a, b in zip(mm, mm[1:]))
-            cut = total - min(lift_early, total / 2)
-            run = 0.0
+        at = {}                                     # vertex index -> callbacks
+        if cuts:
+            cuts = sorted(cuts, key=lambda c: c[0])
+            npts, nmm, run, ci = [pts[0]], [mm[0]], 0.0, 0
             for j in range(len(pts) - 1):
                 seg = math.dist(mm[j], mm[j + 1])
-                if run + seg >= cut - 1e-9:
-                    f = (cut - run) / seg if seg > 0 else 1.0
+                while ci < len(cuts) and cuts[ci][0] <= run + seg + 1e-9:
+                    f = (cuts[ci][0] - run) / seg if seg > 0 else 1.0
                     q = (pts[j][0] + round((pts[j + 1][0] - pts[j][0]) * f), pts[j][1] + round((pts[j + 1][1] - pts[j][1]) * f))
-                    if q == pts[j]:
-                        split = j
-                    elif q == pts[j + 1]:
-                        split = j + 1
+                    if q == pts[j + 1]:
+                        idx = len(npts)             # the vertex appended next
+                    elif q == npts[-1]:
+                        idx = len(npts) - 1
                     else:
-                        pts.insert(j + 1, q)
-                        mm.insert(j + 1, (q[0] / self.spmm[0], q[1] / self.spmm[1]))
-                        split = j + 1
-                    break
+                        npts.append(q)
+                        nmm.append((q[0] / self.spmm[0], q[1] / self.spmm[1]))
+                        idx = len(npts) - 1
+                    at.setdefault(idx, []).append(cuts[ci][1])
+                    ci += 1
                 run += seg
-        v = motion.plan(mm, speed)
-        self.ms_carry = 0.0
+                npts.append(pts[j + 1])
+                nmm.append(mm[j + 1])
+            for c in cuts[ci:]:
+                at.setdefault(len(npts) - 1, []).append(c[1])
+            pts, mm = npts, nmm
         after = 0.0
-        for i in range(len(pts) - 1):
-            if i == split:
-                on_lift()
-            (x0, y0), (x1, y1) = pts[i], pts[i + 1]
-            length = math.dist(mm[i], mm[i + 1])
-            for d, secs in motion.pieces(length, v[i], v[i + 1], speed):
-                f = d / length
-                self._leg(x0 + round((x1 - x0) * f), y0 + round((y1 - y0) * f), secs)
-                if split is not None and i >= split:
+        if len(pts) >= 2:
+            v = motion.plan(mm, speed)
+            self.ms_carry = 0.0
+            for i in range(len(pts) - 1):
+                for fn in at.get(i, ()):
+                    fn(pts[i])
+                    after = 0.0
+                (x0, y0), (x1, y1) = pts[i], pts[i + 1]
+                length = math.dist(mm[i], mm[i + 1])
+                for d, secs in motion.pieces(length, v[i], v[i + 1], speed):
+                    f = d / length
+                    self._leg(x0 + round((x1 - x0) * f), y0 + round((y1 - y0) * f), secs)
                     after += secs
-        if split == len(pts) - 1:
-            on_lift()
+        for fn in at.get(len(pts) - 1, ()):
+            fn(pts[-1])
+            after = 0.0
         return after
 
     def pause(self, ms):
@@ -1765,10 +1806,17 @@ Ink layers     : {len(groups)}  ({', '.join(f'{color_label(k)}: {len(ix)} stroke
         (f"  -> {len(groups) - 1} pen swap(s) during Plot" if len(groups) > 1 else "") + f"""
 Servo          : up {cfg['servo']['pen_up']}  down {cfg['servo']['pen_down']}""")
     used = sorted({m["pressure"] for m in metas if m.get("pressure") is not None})
-    for pr in used:
-        if not 0.0 <= pr <= MAX_PRESSURE:
-            problems.append(f"data-pressure {pr} is outside 0..{MAX_PRESSURE} (0 = configured pen-down, larger = lighter; "
-                            "never deeper than the configured pen-down)")
+    for pr in sorted({m["pressure"] for m in metas if m.get("pressure") is not None
+                      and not (bedlevel.DEEPEST if m.get("no_level") else 0.0) <= m["pressure"] <= MAX_PRESSURE}):
+        problems.append(f"data-pressure {pr} is outside 0..{MAX_PRESSURE} (0 = configured pen-down, larger = lighter; "
+                        f"never deeper than the configured pen-down, except the bed level sheet's rungs down to "
+                        f"{bedlevel.DEEPEST})")
+    if any(m.get("no_level") for m in metas) and bedlevel.valid(cfg.get("bed_level")):
+        log("Bed level      : on, except for this sheet's ladders (measured without it)")
+    elif bedlevel.valid(cfg.get("bed_level")):
+        flat = [v for r in cfg["bed_level"]["lift"] for v in r]
+        log(f"Bed level      : on, pen-down follows the bed ({min(flat):+d} to {max(flat):+d} servo units, "
+            f"measured {cfg['bed_level'].get('measured', '?')})")
     if used:
         sv = cfg["servo"]
         log("Pen pressure   : " + ", ".join(
@@ -1889,7 +1937,8 @@ Servo          : up {cfg['servo']['pen_up']}  down {cfg['servo']['pen_down']}"""
                 if a.approach > 0 and not metas[i].get("asis"):   # the same last move into the start: backlash taken up
                     p.move_to(*to_steps((s[0][0] + ox - a.approach, s[0][1] + oy - a.approach), spmm), a.travel_speed)
                 p.move_to(*pts_s[0], a.travel_speed)
-                p.set_pressure(metas[i].get("pressure"))
+                level_here = p.level is not None and not metas[i].get("no_level")
+                p.set_pressure(metas[i].get("pressure"), at=p.mm_at(pts_s[0]) if level_here else None)
                 if drawn == 0 and a.start_delay > 0:
                     p.idle()
                     p.sleep(a.start_delay)
@@ -1901,11 +1950,20 @@ Servo          : up {cfg['servo']['pen_up']}  down {cfg['servo']['pen_down']}"""
                     p.idle(); p.sleep(dwell)
                 sp = min(MAX_SPEED, speed_of[i] * (ctl.speed_factor if ctl else 1.0))
                 early, rate = pick("lift_early") or 0.0, pick("lift_rate")
+                length = sum(math.dist(u, w) for u, w in zip(s, s[1:]))
+                early = min(early, length / 2)
+                cuts = []
+                if level_here:                               # the pen-down follows the bed along the stroke
+                    d = bedlevel.FOLLOW_MM
+                    while d < length - early - 1e-6:
+                        cuts.append((d, p.follow_level))
+                        d += bedlevel.FOLLOW_MM
                 if early > 0:
-                    air = p.move_path(pts_s[1:], sp, early, lambda: p.lift(0, rate))
+                    cuts.append((length - early, lambda q: p.lift(0, rate)))
+                    air = p.move_path(pts_s[1:], sp, cuts)
                     p.pause(a.pen_delay - air * 1000)        # the servo's time to rise, less the move it rose during
                 else:
-                    p.move_path(pts_s[1:], sp)
+                    p.move_path(pts_s[1:], sp, cuts)
                     p.pause((m.get("end_wait") or 0) + dwell * 1000)
                     p.lift(a.pen_delay, rate)
                 est_done += per_stroke[drawn] if drawn < len(per_stroke) else per_full[(drawn - len(order)) % len(per_full)]

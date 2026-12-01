@@ -1,5 +1,5 @@
 // Pen tests dialog: test sheets (per pen), result recording (per pen) and the pen height test. Built from /api/tools.
-import { post } from './api.js';
+import { api, post } from './api.js';
 import { state, on, jobActive, prefs, set } from './store.js';
 import { $, el, toast, ask, askText, schemaForm, formValues } from './ui.js';
 import { openFile, refreshFiles } from './workspace.js';
@@ -133,8 +133,10 @@ async function run(t, form, btn) {
         D.addFile(r.file.id, { corner: true });           // into a free corner of the sheet, beside what is there
       } else openFile(r.file.id);
     } else if (t.kind === 'record' && !params.pen) {
+      try { set({ me: await api('/api/me') }); } catch (e) { /* the next event refreshes it */ }   // e.g. the bed map
       await ask(t.title, String(r.output || '').trim().slice(-1200), 'OK');
     } else if (t.kind === 'record') {
+      try { set({ me: await api('/api/me') }); } catch (e) { /* the next event refreshes it */ }   // the pen's new values
       toast(`Recorded for pen ${params.pen} only.`);
     } else {
       $('testsDlg').close();

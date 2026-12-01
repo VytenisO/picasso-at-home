@@ -238,6 +238,12 @@ export function initMachine() {
   on(['me', 'job'], renderPaper);
   on(['me', 'job'], renderPens);
   on(['me', 'job', 'pot'], renderPot);
+  on(['me', 'job'], renderLevel);
+  $('levelOn').onchange = () => saveLevel({ enabled: $('levelOn').checked });
+  $('levelClear').onclick = async () => {
+    if (await ask('Clear the bed map', 'Remove the measured bed map? Every pen-down goes back to the saved value.', 'Clear')) saveLevel({ clear: true });
+  };
+  $('levelMeasure').onclick = async () => { $('machineDlg').close(); (await import('./tools.js')).showTool('level_sheet'); };
   initPot();
 }
 
@@ -510,6 +516,23 @@ function renderPot() {
       : !p.enabled ? `Off: the saved pen-down is used. The knob reads ${k.raw ?? 'unsteady'}.`
         : k.problem ? `Not used: ${k.problem}${k.raw != null ? ` (reads ${k.raw})` : ''}. The saved pen-down applies.`
           : `Knob reads ${k.adc}: pen-down ${k.pen_down}.`;
+}
+
+// Bed level: the measured map's spread and date, on or off.
+function renderLevel() {
+  const mc = state.me && state.me.machine_cfg;
+  if (!mc) return;
+  const lv = mc.bed_level;
+  const flat = lv && lv.lift ? lv.lift.flat() : [];
+  $('levelLive').textContent = !lv ? 'Not measured: the saved pen-down is used everywhere.'
+    : `Measured ${lv.measured || ''}: ${flat.length} points, pen-down moves ${Math.min(...flat)} to +${Math.max(...flat)} servo units (+ lighter, where the bed is higher).`;
+  $('levelOn').checked = !!lv && lv.enabled !== false;
+  $('levelOn').disabled = !lv || jobActive();
+  $('levelClear').disabled = !lv || jobActive();
+}
+
+async function saveLevel(body) {
+  try { const r = await post('/api/machine/level', body); set({ me: r.me }); } catch (e) { toast(e.message, true); renderLevel(); }
 }
 
 async function savePaper(e) {
