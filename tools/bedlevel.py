@@ -15,7 +15,9 @@ COLS, ROWS = 5, 3
 # negative = deeper than pen-down (level sheet only, never below DEEPEST).
 RUNGS = [round(-0.18 + 0.06 * k, 2) for k in range(11)]
 DEEPEST = -0.2
-MAX_CORRECTION = 0.25        # largest correction, as a fraction of the swing, either way
+MAX_CORRECTION = 0.5         # largest correction, as a fraction of the swing, either way (a badly warped bed
+                             # measured 2026-12-01 spread over two thirds of the swing)
+ZERO_RUNGS = 2               # a ladder where nothing marked counts this many rungs deeper than rung 1
 FOLLOW_MM = 15.0             # along a stroke, the pen-down is updated this often
 FOLLOW_MIN_UNITS = 6         # and only when it changes at least this much
 EDGE = 12.0                  # mm: the level sheet reaches into the paper margin, up to this close to the paper edge
@@ -41,10 +43,11 @@ def parse_readings(text):
 
 def build_map(readings, servo, xs, ys):
     """Readings -> the bed_level "lift" grid in servo units (+ = the bed is higher there, so the pen goes lighter).
-    0 (nothing marked) counts as one rung deeper than the deepest."""
+    0 (nothing marked) counts as ZERO_RUNGS rungs deeper than the deepest: it did not mark even there, by an
+    unknown margin."""
     swing = abs(int(servo["pen_up"]) - int(servo["pen_down"]))
     step = RUNGS[1] - RUNGS[0]
-    touch = [[(RUNGS[v - 1] if v else RUNGS[0] - step) for v in r] for r in readings]
+    touch = [[(RUNGS[v - 1] if v else RUNGS[0] - ZERO_RUNGS * step) for v in r] for r in readings]
     mean = sum(sum(r) for r in touch) / (ROWS * COLS)
     cap = MAX_CORRECTION * swing
     lift = [[round(max(-cap, min(cap, (t - mean) * swing))) for t in r] for r in touch]
