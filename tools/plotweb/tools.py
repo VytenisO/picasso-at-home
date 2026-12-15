@@ -33,6 +33,11 @@ PEN_LABEL = {"key": "pen_label", "label": "Write the pen on the sheet", "type": 
                      "was plotted with."}
 
 
+BRIEF = {"key": "brief", "label": "Only the ladders", "type": "bool", "default": False,
+         "help": "Leaves out the title and the instruction lines, so the sheet plots faster. The ladders keep their "
+                 "labels and rung numbers."}
+
+
 def _script(s, name):
     return [s.python, str(s.root / "tools" / name)]
 
@@ -101,13 +106,15 @@ REGISTRY = {t.id: t for t in [
          lambda s, p: _script(s, "gel_test.py") + _sheet_common(s, p),
          help="For runny inks that pool: end pause, lift early, lift speed, landing wait, corners, speed and dry time, "
               "each labelled on the sheet, in one run. Then save what worked with Gel pen results."),
-    Tool("level_sheet", "Bed level sheet", "sheet", [PEN, PEN_LABEL],
-         lambda s, p: _script(s, "level_test.py") + _sheet_common(s, p) + ["--config", str(s.machine_path)],
+    Tool("level_sheet", "Bed level sheet", "sheet", [PEN, PEN_LABEL, BRIEF],
+         lambda s, p: _script(s, "level_test.py") + _sheet_common(s, p) + ["--config", str(s.machine_path)]
+         + (["--brief"] if p.get("brief") else []),
          help="Ladders of light-to-deep strokes at 15 points over the whole paper, its margin too: where the bed is "
               "low only the deep rungs mark. Covers the paper to 12 mm from its edges; plot it on an empty bed, then "
               "save the readings with Bed level readings. Any pen that marks at a light touch."),
-    Tool("level_check_sheet", "Bed level check sheet", "sheet", [PEN, PEN_LABEL],
-         lambda s, p: _script(s, "level_test.py") + _sheet_common(s, p) + ["--config", str(s.machine_path), "--check"],
+    Tool("level_check_sheet", "Bed level check sheet", "sheet", [PEN, PEN_LABEL, BRIEF],
+         lambda s, p: _script(s, "level_test.py") + _sheet_common(s, p) + ["--config", str(s.machine_path), "--check"]
+         + (["--brief"] if p.get("brief") else []),
          help="The bed level ladders again, with the saved bed map on: where the map is right every ladder stops at "
               "about the same rung. Save what you see with Bed level check readings to fine-tune the map."),
     Tool("lost_sheet", "Lost-steps sheet", "sheet", [

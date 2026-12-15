@@ -38,7 +38,7 @@ def stroke(pts, pressure, check=False):
             f'data-margin="{bedlevel.EDGE:g}"/>')
 
 
-def build(cfg, pen=None, colour=None, check=False):
+def build(cfg, pen=None, colour=None, check=False, brief=False):
     cx0, cy0, w, h = bedlevel.sheet_rect(cfg["paper"])     # the whole paper, its margin too
     xs, ys = bedlevel.points(cx0, cy0, w, h)
     marks = [[(0.0, 3.0), (0.0, 0.0), (3.0, 0.0)]]
@@ -55,7 +55,10 @@ def build(cfg, pen=None, colour=None, check=False):
         lines = ("At each ladder, find the LAST rung that draws a clean, unbroken line (0 if none).",
                  "Pen tests, Bed level readings: row A, then B, then C, each 1 to 5 left to right, rows split by /",
                  "e.g.  7 7 6 5 4 / 7 6 6 5 3 / 6 6 5 4 3")
-    marks += sheet_text.header(title, pen, colour, x=xs[0] - cx0 - 6.0, y=hy)
+    if brief:                                        # no title and no instructions: only the ladders, to plot faster
+        lines = ()
+    else:
+        marks += sheet_text.header(title, pen, colour, x=xs[0] - cx0 - 6.0, y=hy)
     for n, line in enumerate(lines):
         marks += sheet_text.text(line, xs[0] - cx0 - 6.0, hy + 5.0 + n * 4.0, 1.4)
     rungs = []
@@ -83,6 +86,8 @@ def main():
     ap.add_argument("--no-pen-label", action="store_true")
     ap.add_argument("--out-dir", default=str(ROOT / "input"))
     ap.add_argument("--backup-dir", help="with --readings: copy machine.json here first")
+    ap.add_argument("--brief", action="store_true",
+                    help="leave out the title and the instruction lines (the ladders keep their labels and rung numbers)")
     ap.add_argument("--check", action="store_true",
                     help="the check sheet: the same ladders with the saved bed map on (it must exist)")
     ap.add_argument("--check-readings", help="readings of the check sheet: adjust the saved map by what is left")
@@ -122,6 +127,9 @@ def main():
               f"{min(flat):+d} and {max(flat):+d} servo units (+ = lighter, where the bed is higher).")
         for r, row in zip("ABC", level["lift"]):
             print(f"  {r}: " + "  ".join(f"{v:+5d}" for v in row))
+        if a.readings is not None and bedlevel.depth_note(readings):
+            print()
+            print(bedlevel.depth_note(readings))
         return 0
 
     pen = colour = None
@@ -130,7 +138,7 @@ def main():
         if a.pen not in pens:
             sys.exit(f"unknown pen {a.pen!r}")
         pen, colour = a.pen, pens[a.pen].get("colour")
-    svg, (w, h), _ = build(cfg, pen, colour, a.check)
+    svg, (w, h), _ = build(cfg, pen, colour, a.check, a.brief)
     out = pathlib.Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")

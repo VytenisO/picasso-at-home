@@ -54,6 +54,23 @@ def build_map(readings, servo, xs, ys):
     return {"enabled": True, "x": [round(v, 2) for v in xs], "y": [round(v, 2) for v in ys], "lift": lift}
 
 
+def depth_note(readings):
+    """What to do with the pen depth when most ladders stopped near the deep or the light end of the sheet: the
+    measurement is best with room both ways, so the average should land mid-ladder."""
+    marked = [v for r in readings for v in r]
+    avg = sum(marked) / len(marked)
+    if avg > 8:
+        return (f"Most ladders marked down to rung {avg:.0f} of {len(RUNGS)}: the pen is pressing deep for this bed, "
+                "with little room to go lighter where the bed is high. Raise the pen depth (Machine, Pen depth) until "
+                "the average stops around rung 6, then plot the sheet again. The shape of the bed is what is "
+                "measured, so the pen depth itself is left to you.")
+    if avg < 3:
+        return (f"Most ladders stopped at rung {avg:.0f} of {len(RUNGS)}: the pen is light for this bed, with little "
+                "room to go deeper where the bed is low. Lower the pen depth (Machine, Pen depth) until the average "
+                "stops around rung 6, then plot the sheet again.")
+    return ""
+
+
 def refine(level, readings, servo):
     """Readings of the check sheet (the same ladders, plotted with this map on) -> the map with what is left added.
     With a perfect map every ladder stops at the same rung; one that reaches further down is still high there, so it

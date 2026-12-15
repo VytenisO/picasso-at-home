@@ -43,6 +43,11 @@ class TestMap(unittest.TestCase):
         self.assertGreater(r["lift"][0][0], m["lift"][0][0])            # (relative to the average)
         self.assertEqual(r["x"], m["x"])
 
+    def test_depth_note_says_when_the_pen_is_too_deep_or_too_light_to_measure(self):
+        self.assertIn("raise", bedlevel.depth_note([[10, 11, 11, 11, 10]] * 3).lower())
+        self.assertIn("lower", bedlevel.depth_note([[1, 2, 1, 2, 1]] * 3).lower())
+        self.assertEqual(bedlevel.depth_note([[5, 6, 7, 6, 5]] * 3), "")
+
     def test_lift_at_is_bilinear_and_held_at_the_edges(self):
         lv = {"x": [0, 10], "y": [0, 10], "lift": [[0, 100], [100, 200]]}
         self.assertEqual(bedlevel.lift_at(lv, 5, 5), 100)
@@ -95,6 +100,15 @@ class TestDriver(unittest.TestCase):
         svg, _, _ = level_test.build(json.loads(self.cfg.read_text()), check=True)
         self.assertNotIn("data-no-level", svg)
         self.assertNotIn("PROBLEM", self.dry(svg))
+
+    def test_brief_sheet_has_no_title_or_instructions_and_is_shorter(self):
+        import level_test
+        cfg = json.loads(self.cfg.read_text())
+        full, _, _ = level_test.build(cfg)
+        brief, _, _ = level_test.build(cfg, brief=True)
+        self.assertLess(len(brief), len(full))
+        self.assertLess(brief.count("<path"), full.count("<path"))
+        self.assertIn("rung pressures", brief)
 
     def test_deeper_than_pen_down_refused_outside_the_level_sheet(self):
         svg = self.tmp / "d.svg"
